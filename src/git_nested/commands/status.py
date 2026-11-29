@@ -85,11 +85,7 @@ def _changes(git: GitRunner, subdir: Path, subref: str, config: NestedConfig) ->
 
     '-' where git-nested can't tell. Inner nested repositories have their own status.
     """
-    inner = tuple(
-        path.relative_to(subdir).as_posix() + '/'
-        for path in discovery.find_all_nested_repositories(git, Flags(all_deep=True))
-        if path != subdir and path.is_relative_to(subdir)
-    )
+    inner = discovery.inner_nested(git, subdir)
     return (_local_commits(git, subdir, config, inner), *_against_upstream(git, subdir, subref, config, inner))
 
 

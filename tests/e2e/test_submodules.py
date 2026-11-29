@@ -262,3 +262,14 @@ def test_pull_again_after_a_conflict_in_an_inner_nested_repo(foo_bar_cloned):
     assert_gitnested_field(foo / 'bar' / 'sub' / '.gitnested', commit=foo_upstream)
     assert_gitnested_field(foo / 'bar' / 'sub2' / '.gitnested', commit=foo_upstream)
     _assert_no_gitlink(env, foo)
+
+
+def test_status_and_diff_leave_out_an_inner_nested_repo(foo_bar_cloned):
+    """Upstream has a gitlink there, the clone has the files. They have their own status."""
+    env = foo_bar_cloned
+    foo = env.workspace / 'foo'
+    _bar_with_a_submodule(env)
+    cmd_git_nested(['clone', '--recurse-submodules', (env.upstream / 'bar').as_posix()], foo)
+
+    assert cmd_git_nested('status --short', cwd=foo).output.strip() == 'bar 0 0 same'
+    assert 'no differences' in cmd_git_nested('diff bar', cwd=foo).output
