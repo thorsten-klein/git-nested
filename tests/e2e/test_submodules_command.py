@@ -1469,6 +1469,33 @@ def test_dry_run_shows_a_new_deeper_submodule_and_skips_an_unchanged_one(foo_bar
     assert 'mid/inner' not in preview
 
 
+def test_dry_run_leaves_out_an_excluded_deeper_submodule(foo_bar_cloned):
+    env = foo_bar_cloned
+    _upstream_adds_submodule(env, _make_mid(env), 'mid')
+    env.fork = env.workspace / 'fork'
+    clone_repo((env.upstream / 'bar').as_posix(), env.fork)
+    cmd_git_nested('submodules init --recursive', cwd=env.fork)
+    gitnested = env.fork / 'mid' / '.gitnested'
+    gitnested.write_text(
+        gitnested.read_text().replace('  submodules: nest', '  submodules: nest\n  exclude:\n  - extra')
+    )
+    env.run(['git', 'commit', '-qam', 'exclude extra'], cwd=env.fork)
+    mid = env.workspace / 'mid'
+    env.run(['git', *ALLOW_FILE, 'submodule', 'add', '-q', (env.upstream / 'foo').as_posix(), 'extra'], cwd=mid)
+    env.run(['git', 'commit', '-qm', 'add extra'], cwd=mid)
+    env.run(['git', 'push', '-q', 'origin', 'master'], cwd=mid)
+    env.run(['git', 'pull', '-q', 'origin', 'master'], cwd=env.workspace / 'bar' / 'mid')
+    _push_bar(env, 'bump mid')
+    env.run(['git', 'fetch', '-q'], cwd=env.fork)
+
+    preview = _update(env, 'origin/master', '--dry-run').output
+
+    assert 'mid: would pull to' in preview
+    assert 'mid/extra' not in preview
+    _update(env, 'origin/master')
+    assert not (env.fork / 'mid' / 'extra').exists()
+
+
 def test_a_failed_pull_of_a_nested_repo_shows_its_own_error(fork):
     """No conflict, so there is no worktree to fix things in."""
     env = fork
