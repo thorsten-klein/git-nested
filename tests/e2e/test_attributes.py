@@ -76,6 +76,15 @@ def _upstream_attributes(env, text):
     env.run(['git', 'push', '-q'], cwd=bar)
 
 
+def _as_plain_checkout(env, name):
+    """`name` as a plain clone of upstream bar has it, as in a submodule. On Windows that is CRLF."""
+    clone = env.workspace / 'plain'
+    if not clone.exists():
+        env.run(['git', 'clone', '-q', env.upstream / 'bar', clone])
+    env.run(['git', 'pull', '-q'], cwd=clone)
+    return (clone / name).read_bytes()
+
+
 def test_upstream_text_auto_does_not_take_the_parent_eol(foo_bar_cloned):
     """Upstream's own 'text' wins over '-text'. So the rule also unsets eol."""
     env = foo_bar_cloned
@@ -86,7 +95,7 @@ def test_upstream_text_auto_does_not_take_the_parent_eol(foo_bar_cloned):
     cmd_git_nested(['clone', (env.upstream / 'bar').as_posix()], foo)
 
     assert "/bar/plain.bat -text -eol" in (foo / '.gitattributes').read_text()
-    assert (foo / 'bar' / 'plain.bat').read_bytes() == b"echo plain\n"
+    assert (foo / 'bar' / 'plain.bat').read_bytes() == _as_plain_checkout(env, 'plain.bat')
     assert env.run(['git', 'status', '--porcelain'], cwd=foo).output == ''
 
 
@@ -101,7 +110,7 @@ def test_no_rule_when_upstream_has_the_same_attributes(foo_bar_cloned):
 
     assert "keeps" not in result.output
     assert "git-nested" not in (foo / '.gitattributes').read_text()
-    assert (foo / 'bar' / 'make.bat').read_bytes() == b"echo hi\r\n"
+    assert (foo / 'bar' / 'make.bat').read_bytes() == _as_plain_checkout(env, 'make.bat') == b"echo hi\r\n"
 
 
 def test_pull_does_not_repeat_the_rules(foo_bar_cloned):
@@ -115,7 +124,7 @@ def test_pull_does_not_repeat_the_rules(foo_bar_cloned):
     cmd_git_nested('pull bar', cwd=foo)
 
     assert (foo / '.gitattributes').read_text().count("/bar/plain.bat") == 1
-    assert (foo / 'bar' / 'plain.bat').read_bytes() == b"echo changed\n"
+    assert (foo / 'bar' / 'plain.bat').read_bytes() == _as_plain_checkout(env, 'plain.bat')
     assert env.run(['git', 'status', '--porcelain'], cwd=foo).output == ''
 
 
@@ -138,4 +147,4 @@ def test_pull_turns_an_old_rule_into_the_new_one(foo_bar_cloned):
     rules = attributes.read_text()
     assert rules.count("/bar/plain.bat") == 1
     assert "/bar/plain.bat -text -eol" in rules
-    assert (foo / 'bar' / 'plain.bat').read_bytes() == b"echo changed\n"
+    assert (foo / 'bar' / 'plain.bat').read_bytes() == _as_plain_checkout(env, 'plain.bat')
