@@ -66,3 +66,76 @@ def test_a_file_name_with_special_characters(foo_bar_cloned):
 
     assert '"/bar/my \\\\[x] file.bat" -text' in (foo / '.gitattributes').read_text()
     assert env.run(['git', 'status', '--porcelain'], cwd=foo).output == ''
+
+
+def _upstream_attributes(env, text):
+    bar = env.workspace / 'bar'
+    (bar / '.gitattributes').write_text(text)
+    env.run(['git', 'add', '.gitattributes'], cwd=bar)
+    env.run(['git', 'commit', '-qm', 'attributes'], cwd=bar)
+    env.run(['git', 'push', '-q'], cwd=bar)
+
+
+def test_upstream_text_auto_does_not_take_the_parent_eol(foo_bar_cloned):
+    """Upstream's own 'text' wins over '-text'. So the rule also unsets eol."""
+    env = foo_bar_cloned
+    foo = _parent_wants_crlf(env)
+    _upstream_attributes(env, "* text=auto\n")
+    _upstream_bat(env, 'plain.bat', b"echo plain\n")
+
+    cmd_git_nested(['clone', (env.upstream / 'bar').as_posix()], foo)
+
+    assert "/bar/plain.bat -text -eol" in (foo / '.gitattributes').read_text()
+    assert (foo / 'bar' / 'plain.bat').read_bytes() == b"echo plain\n"
+    assert env.run(['git', 'status', '--porcelain'], cwd=foo).output == ''
+
+
+def test_no_rule_when_upstream_has_the_same_attributes(foo_bar_cloned):
+    """A plain checkout of upstream gives CRLF here too."""
+    env = foo_bar_cloned
+    foo = _parent_wants_crlf(env)
+    _upstream_attributes(env, "*.bat text eol=crlf\n")
+    _upstream_bat(env, 'make.bat', b"echo hi\n")
+
+    result = cmd_git_nested(['clone', (env.upstream / 'bar').as_posix()], foo)
+
+    assert "keeps" not in result.output
+    assert "git-nested" not in (foo / '.gitattributes').read_text()
+    assert (foo / 'bar' / 'make.bat').read_bytes() == b"echo hi\r\n"
+
+
+def test_pull_does_not_repeat_the_rules(foo_bar_cloned):
+    env = foo_bar_cloned
+    foo = _parent_wants_crlf(env)
+    _upstream_attributes(env, "* text=auto\n")
+    _upstream_bat(env, 'plain.bat', b"echo plain\n")
+    cmd_git_nested(['clone', (env.upstream / 'bar').as_posix()], foo)
+    _upstream_bat(env, 'plain.bat', b"echo changed\n")
+
+    cmd_git_nested('pull bar', cwd=foo)
+
+    assert (foo / '.gitattributes').read_text().count("/bar/plain.bat") == 1
+    assert (foo / 'bar' / 'plain.bat').read_bytes() == b"echo changed\n"
+    assert env.run(['git', 'status', '--porcelain'], cwd=foo).output == ''
+
+
+def test_pull_turns_an_old_rule_into_the_new_one(foo_bar_cloned):
+    """An older git-nested wrote only '-text'."""
+    env = foo_bar_cloned
+    foo = _parent_wants_crlf(env)
+    _upstream_attributes(env, "* text=auto\n")
+    _upstream_bat(env, 'plain.bat', b"echo plain\n")
+    cmd_git_nested(['clone', (env.upstream / 'bar').as_posix()], foo)
+    attributes = foo / '.gitattributes'
+    attributes.write_text(attributes.read_text().replace(" -text -eol", " -text"))
+    env.run(['git', 'commit', '-qam', 'old rule'], cwd=foo)
+    (foo / 'bar' / 'plain.bat').unlink()
+    env.run(['git', 'checkout', '--', 'bar/plain.bat'], cwd=foo)
+    _upstream_bat(env, 'plain.bat', b"echo changed\n")
+
+    cmd_git_nested('pull bar', cwd=foo)
+
+    rules = attributes.read_text()
+    assert rules.count("/bar/plain.bat") == 1
+    assert "/bar/plain.bat -text -eol" in rules
+    assert (foo / 'bar' / 'plain.bat').read_bytes() == b"echo changed\n"

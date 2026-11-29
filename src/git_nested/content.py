@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import os
+import tempfile
 from pathlib import Path, PurePosixPath
 from typing import cast
 
@@ -210,15 +212,19 @@ def keep_upstream_bytes(git: GitRunner, flags: Flags, subdir: Path) -> None:
 
     For a submodule, the parent's attributes do not count. For a nested
     repo they do. A rule like '*.bat text eol=crlf' then shows upstream's
-    files as changed, or checks out LF files with CRLF. This adds '-text'
-    for them to .gitattributes, in a commit of its own.
+    files as changed, or checks out LF files with CRLF. This adds
+    '-text -eol' for them to .gitattributes, in a commit of its own.
+    Files whose attributes are the same as in upstream alone get no rule.
     """
     changed = [path for path in git.check_output(['diff', '--name-only', '-z', '--', subdir]).split('\0') if path]
     converted = _converted_on_checkout(git, subdir)
-    paths = sorted({path for path in changed if _only_attributes_differ(git, path)} | set(converted))
+    text = _GITATTRIBUTES.read_text(encoding='utf-8') if _GITATTRIBUTES.is_file() else ''
+    candidates = {path for path in changed if _only_attributes_differ(git, path)} | set(converted)
+    rules = set(text.splitlines(keepends=True))
+    paths = [path for path in _parent_changes(git, subdir, candidates) if _rule(path) not in rules]
     if not paths:
         return
-    text = _GITATTRIBUTES.read_text(encoding='utf-8') if _GITATTRIBUTES.is_file() else ''
+    converted = [path for path in converted if path in paths]
     with _GITATTRIBUTES.open('w', encoding='utf-8', newline='\n') as f:
         f.write(_with_rules(text, paths))
     # Check them out again, now with upstream's bytes
@@ -234,12 +240,53 @@ def keep_upstream_bytes(git: GitRunner, flags: Flags, subdir: Path) -> None:
 
 
 def _with_rules(text: str, paths: list[str]) -> str:
-    """`text` of .gitattributes, with '-text' for `paths` at the end."""
+    """`text` of .gitattributes, with the rules for `paths` at the end."""
     if text and not text.endswith('\n'):
         text += '\n'
+    # An older git-nested wrote only '-text'. The new rule takes its place.
+    old = {_rule(path).replace(' -eol', '') for path in paths}
+    text = ''.join(line for line in text.splitlines(keepends=True) if line not in old)
     if _KEEP_BYTES_HEADER not in text:
         text += _KEEP_BYTES_HEADER
-    return text + ''.join(f"{_attribute_pattern(path)} -text\n" for path in paths)
+    return text + ''.join(_rule(path) for path in paths)
+
+
+def _rule(path: str) -> str:
+    """The line of .gitattributes that keeps `path` as upstream has it.
+
+    Upstream's own .gitattributes win over the parent's. With 'text' there,
+    '-text' alone does nothing, so the rule also unsets 'eol'.
+    """
+    return f"{_attribute_pattern(path)} -text -eol\n"
+
+
+def _parent_changes(git: GitRunner, subdir: Path, paths: set[str]) -> list[str]:
+    """The `paths` in subdir whose 'text' or 'eol' the parent's attributes change."""
+    if not paths:
+        return []
+    here = _text_and_eol(git, sorted(paths))
+    prefix = f'{subdir.as_posix()}/'
+    with tempfile.TemporaryDirectory() as tmp:
+        # An index with only subdir's tree, at the top: the attributes of upstream alone
+        env = {**os.environ, 'GIT_INDEX_FILE': str(Path(tmp) / 'index')}
+        tree = git.check_output(['write-tree', f'--prefix={prefix}'])
+        git.run(['read-tree', tree], env=env)
+        alone = _text_and_eol(git, [path[len(prefix) :] for path in sorted(paths)], '--cached', env=env)
+    return [path for path in sorted(paths) if here[path] != alone[path[len(prefix) :]]]
+
+
+def _text_and_eol(
+    git: GitRunner, paths: list[str], *options: str, env: dict[str, str] | None = None
+) -> dict[str, list[str]]:
+    """{path: its 'text' and 'eol' attributes}, as `git check-attr` gives them."""
+    out = git.check_output(
+        ['check-attr', '-z', '--stdin', *options, 'text', 'eol'], input=''.join(f'{path}\0' for path in paths), env=env
+    )
+    fields = out.rstrip('\0').split('\0')
+    found: dict[str, list[str]] = {}
+    for path, value in zip(fields[0::3], fields[2::3], strict=True):
+        found.setdefault(path, []).append(value)
+    return found
 
 
 def _converted_on_checkout(git: GitRunner, subdir: Path) -> list[str]:
@@ -259,7 +306,7 @@ def split_keep_block(text: str) -> tuple[str, str]:
     if _KEEP_BYTES_HEADER not in lines:
         return text, ''
     start = end = lines.index(_KEEP_BYTES_HEADER)
-    while end + 1 < len(lines) and lines[end + 1].rstrip().endswith(' -text'):
+    while end + 1 < len(lines) and lines[end + 1].rstrip().endswith((' -text', ' -text -eol')):
         end += 1
     return ''.join(lines[:start] + lines[end + 1 :]), ''.join(lines[start : end + 1])
 

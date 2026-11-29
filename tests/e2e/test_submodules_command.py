@@ -1445,7 +1445,7 @@ def test_the_gitattributes_block_does_not_conflict(foo_bar_cloned):
 
     rules = (env.fork / '.gitattributes').read_text()
     assert rules.index('*.bin binary') < rules.index('# git-nested')
-    assert rules.rstrip().endswith('/sub/make.bat -text')
+    assert rules.rstrip().endswith('/sub/make.bat -text -eol')
     assert env.run(['git', 'status', '--porcelain'], cwd=env.fork).output == ''
 
 
