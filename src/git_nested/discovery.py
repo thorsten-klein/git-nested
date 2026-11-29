@@ -24,6 +24,15 @@ def find_all_nested_repositories(git: GitRunner, flags: Flags) -> list[Path]:
     return [p for p in paths if not any(p.is_relative_to(other) for other in paths if p != other)]
 
 
+def inner_nested(git: GitRunner, subdir: Path) -> tuple[str, ...]:
+    """The nested repos inside subdir, relative to it, each with a trailing '/'."""
+    return tuple(
+        path.relative_to(subdir).as_posix() + '/'
+        for path in find_all_nested_repositories(git, Flags(all_deep=True))
+        if path != subdir and path.is_relative_to(subdir)
+    )
+
+
 def has_branch(git: GitRunner, remote: str, branch: str) -> bool | None:
     """Whether `remote` has `branch`; None if git could not tell."""
     ref = branch if branch.startswith('refs/') else f'refs/heads/{branch}'

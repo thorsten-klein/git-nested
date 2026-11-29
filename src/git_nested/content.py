@@ -192,11 +192,12 @@ def matches_upstream(git: GitRunner, subdir: Path, upstream_commit: str, ignored
     """Whether subdir at HEAD holds the upstream tree.
 
     Its top-level .gitnested files don't count, nor the `ignored` paths in it.
+    An ignored path ends in '/'. Upstream may have a gitlink there.
     """
     local = git.check_output(['rev-parse', f'HEAD:{subdir.as_posix()}'])
     changed = git.check_output(['diff-tree', '-r', '--name-only', f'{upstream_commit}^{{tree}}', local])
     return all(
-        (Path(name).name.startswith(GITNESTED_FILENAME) and '/' not in name) or name.startswith(ignored)
+        (Path(name).name.startswith(GITNESTED_FILENAME) and '/' not in name) or f'{name}/'.startswith(ignored)
         for name in changed.splitlines()
     )
 
