@@ -226,7 +226,7 @@ changes.
 - If upstream adds a submodule at a path you use already, it is not nested.
   A warning says so.
 - If your `.gitattributes` would change files of a nested repository, for
-  example `*.bat text eol=crlf`, git-nested adds `-text` for these files to
+  example `*.bat text eol=crlf`, git-nested adds `-text -eol` for these files to
   `.gitattributes`. So they stay as upstream has them, as in a submodule.
   `update` keeps this block at the end of the file, also when upstream adds
   rules there.

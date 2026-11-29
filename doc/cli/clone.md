@@ -112,9 +112,10 @@ If nothing changed, it does nothing and says "already up to date".
 - Without `--recurse-submodules`, submodules of upstream stay empty, and
   git-nested warns about it. See [Upstream submodules](../guides/submodules.md).
 - If your `.gitattributes` would change files of the nested repository,
-  for example `*.bat text eol=crlf`, `clone` and `pull` add `-text` for
+  for example `*.bat text eol=crlf`, `clone` and `pull` add `-text -eol` for
   these files to `.gitattributes`, in a commit of their own. So the files
-  stay as upstream has them, in git and in your checkout.
+  stay as upstream has them, in git and in your checkout. Files that
+  upstream's own `.gitattributes` treat the same way get no rule.
 - With `--recurse-submodules`, a submodule with `update = none` in
   `.gitmodules` stays a submodule, as in git.
 - If upstream is empty, `clone` stops. Use [`init`](init.md) and then
