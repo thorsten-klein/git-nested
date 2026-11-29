@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast
 
-from .. import checks, configio, content, output, refs, submodules, worktree
+from .. import checks, configio, content, filters, output, refs, submodules, worktree
 from ..constants import GITNESTED_FILENAME
 from ..errors import GitNestedError
 from ..git import GitRunner
@@ -777,11 +777,21 @@ def _deeper(git: GitRunner, path: str, pin: str, url: str | None) -> list[str]:
         return []
     _have_commit(git, url or config.remote, pin)
     lines = []
-    for relative, inner_pin in sorted(submodules.gitlinks_at(git, pin).items()):
+    for relative, inner_pin in sorted(_managed_gitlinks(git, config, pin).items()):
         lines += _deeper_one(git, f'{path}/{relative}', inner_pin)
-    gone = set(submodules.gitlinks_at(git, config.commit)) - set(submodules.gitlinks_at(git, pin))
+    gone = set(_managed_gitlinks(git, config, config.commit)) - set(_managed_gitlinks(git, config, pin))
     lines += [f"{path}/{relative}: would remove" for relative in sorted(gone) if _is_nested(f'{path}/{relative}')]
     return lines
+
+
+def _managed_gitlinks(git: GitRunner, config: NestedConfig, commit: str) -> dict[str, str]:
+    """The gitlinks of `commit` that the filter and exclude of `config` keep."""
+    links = submodules.gitlinks_at(git, commit)
+    if not (config.filter or config.exclude):
+        return links
+    managed, _ = filters.split(git, commit, config.filter or [], config.exclude or [])
+    kept = {line.split('\t', 1)[1] for line in managed}
+    return {path: pin for path, pin in links.items() if path in kept}
 
 
 def _deeper_one(git: GitRunner, path: str, pin: str) -> list[str]:
