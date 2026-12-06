@@ -82,9 +82,15 @@ def enabled() -> bool:
 
 
 def _common_dir(git_dir: Path) -> Path:
-    """The directory shared by all worktrees of the repository of `git_dir`."""
-    pointer = git_dir / 'commondir'
-    return Path(os.path.realpath(git_dir / pointer.read_text().strip())) if pointer.is_file() else git_dir
+    """The directory shared by all worktrees of the repository of `git_dir`.
+
+    git puts the git dir of a linked worktree at <common dir>/worktrees/<name>;
+    any other layout is left to git.
+    """
+    if not (git_dir / 'commondir').is_file():
+        return git_dir
+    _require(git_dir.parent.name == 'worktrees')
+    return git_dir.parent.parent
 
 
 def _has_replace_refs(common: Path) -> bool:
@@ -103,12 +109,13 @@ class Repo:
         self.cwd = Path(os.path.realpath(cwd))
         found = pygit2.discover_repository(str(self.cwd))
         _require(found)
-        self.repo = pygit2.Repository(found)
-        self.git_dir = Path(os.path.realpath(self.repo.path))
-        workdir = self.repo.workdir
+        self.repository = pygit2.Repository(found)
+        self.git_dir = Path(os.path.realpath(self.repository.path))
+        workdir = self.repository.workdir
         self.top = Path(os.path.realpath(workdir)) if workdir else None
-        common = _common_dir(self.git_dir)
-        _require(not self.repo.is_shallow and not (common / 'reftable').exists())
+        self.common_dir = common = _common_dir(self.git_dir)
+        # (a reftable repository libgit2 already refuses to open)
+        _require(not self.repository.is_shallow)
         _require(not _has_replace_refs(common))
 
     @property
@@ -133,7 +140,7 @@ class Repo:
         """The object `rev` names, None if it names none."""
         _require(rev and not _UNSUPPORTED_REV.search(rev) and not _PSEUDO_REF.match(rev))
         try:
-            return self.repo.revparse_single(self._fetch_head(rev))
+            return self.repository.revparse_single(self._fetch_head(rev))
         except KeyError:
             return None
 
@@ -168,13 +175,13 @@ class Repo:
         for entry in tree:
             path = f'{prefix}{entry.name}'
             if recursive and entry.filemode == _TREE:
-                yield from self.tree_entries(cast('pygit2.Tree', self.repo[entry.id]), True, f'{path}/')
+                yield from self.tree_entries(cast('pygit2.Tree', self.repository[entry.id]), True, f'{path}/')
             else:
                 yield path, entry.filemode, entry.type_str, str(entry.id)
 
     def head_tree(self) -> pygit2.Tree | None:
         """The tree of HEAD, None before the first commit."""
-        return None if self.repo.head_is_unborn else self.repo.head.peel(pygit2.Tree)
+        return None if self.repository.head_is_unborn else self.repository.head.peel(pygit2.Tree)
 
     def exists_in_worktree(self, name: str) -> bool:
         """Whether `name` is also a file name, which git would call ambiguous."""
@@ -248,19 +255,21 @@ def _merge_base(repo: Repo, args: list[str]) -> Answer:
     ancestor, descendant = (repo.peeled(rev, pygit2.Commit) for rev in args[1:])
     _require(ancestor and descendant)
     a, d = ancestor.id, descendant.id  # type: ignore[union-attr]
-    return (0, '') if a == d or repo.repo.descendant_of(d, a) else (1, '')
+    return (0, '') if a == d or repo.repository.descendant_of(d, a) else (1, '')
 
 
 def _symbolic_ref(repo: Repo, args: list[str]) -> Answer:
     _require(sorted(args) in (sorted(['--short', '-q', 'HEAD']), sorted(['--short', '--quiet', 'HEAD'])))
-    head = repo.repo.lookup_reference('HEAD')
+    head = repo.repository.lookup_reference('HEAD')
     if head.type != pygit2.enums.ReferenceType.SYMBOLIC:
         return 1, ''
     target = str(head.target)
     _require(target.startswith('refs/heads/'))
     short = target.removeprefix('refs/heads/')
     # git prints heads/<name> when a ref git would look up first has that name too
-    _require(not any(name in repo.repo.references for name in (short, f'refs/{short}', f'refs/tags/{short}')))
+    # (a name outside refs/ is a file in the git dir; older pygit2 refuses to look one up)
+    _require(not (repo.git_dir / short).exists() and not (repo.common_dir / short).exists())
+    _require(not any(name in repo.repository.references for name in (f'refs/{short}', f'refs/tags/{short}')))
     return 0, f'{short}\n'
 
 
@@ -390,7 +399,8 @@ def _config_value(repo: Repo, key: str) -> str | None:
     for file in _config_files(repo):
         text = file.read_text(encoding='utf-8', errors='replace').lower()
         _require('include' not in text and 'worktreeconfig' not in text)
-        values = list(pygit2.Config(str(file)).get_multivar(key))
+        # str values on every pygit2 version, whatever the stubs of older ones say
+        values = cast('list[str]', list(pygit2.Config(str(file)).get_multivar(key)))
         value = values[-1] if values else value
     return value
 

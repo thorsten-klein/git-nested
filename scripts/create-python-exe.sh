@@ -157,6 +157,8 @@ EOF
 #   installed distribution, so importlib.metadata finds no package and
 #   `git nested version` would report the "not installed" fallback 0.99.99
 #   instead of the version it was built from (see git_nested.py's VERSION).
+# --hidden-import _cffi_backend: pygit2 reaches libgit2 through a compiled cffi
+#   module, which imports _cffi_backend from C, where PyInstaller cannot see it.
 # --name git-nested: git resolves the subcommand `git nested` to a 'git-nested'
 #   on PATH, so the file name is part of the interface, not cosmetics.
 echo ">>> freezing"
@@ -169,6 +171,7 @@ echo ">>> freezing"
     --workpath "$(native_path "$BUILD_DIR/work")" \
     --specpath "$(native_path "$BUILD_DIR/work")" \
     --copy-metadata git-nested \
+    --hidden-import _cffi_backend \
     "$(native_path "$BUILD_DIR/git-nested-entry.py")"
 
 EXE="$BUILD_DIR/dist/$EXE_NAME"

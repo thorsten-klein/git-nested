@@ -15,7 +15,10 @@ from git_nested import fastgit
 
 
 def git(*args, cwd, check=True):
-    return subprocess.run(['git', *args], cwd=cwd, capture_output=True, text=True, check=check)
+    # decoded like GitRunner does: git writes UTF-8 whatever the locale (cp1252 on Windows)
+    return subprocess.run(
+        ['git', *args], cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='surrogateescape', check=check
+    )
 
 
 def ask(args: list[str], cwd: Path):
