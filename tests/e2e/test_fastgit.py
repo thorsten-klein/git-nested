@@ -286,6 +286,10 @@ def test_a_bare_repository(repo, env):
     assert_like_git(['ls-tree', '-r', 'HEAD'], bare)
 
 
+@pytest.mark.skipif(
+    not sys.platform.startswith('linux'),
+    reason='libgit2 uses the TLS of the system on macOS and Windows, and pygit2 tolerates that it takes no CA paths',
+)
 def test_imports_where_python_knows_no_ca_certificates(env):
     """As a binary frozen on one distro does on another: pygit2 alone fails to import there."""
     nowhere = str(env.tmp / 'nowhere')
@@ -308,6 +312,14 @@ def test_cert_locations_are_restored(monkeypatch):
     with fastgit.usable_cert_locations():
         pass
     assert os.environ['SSL_CERT_DIR'] == 'mine'
+
+
+def test_cert_locations_python_knows_are_left_alone(monkeypatch):
+    known = SimpleNamespace(cafile=None, capath=str(Path.cwd()), openssl_capath_env='SSL_CERT_DIR')
+    monkeypatch.setattr(ssl, 'get_default_verify_paths', lambda: known)
+    monkeypatch.delenv('SSL_CERT_DIR', raising=False)
+    with fastgit.usable_cert_locations():
+        assert 'SSL_CERT_DIR' not in os.environ
 
 
 def test_git_answers_when_pygit2_cannot_be_loaded(repo, monkeypatch):
