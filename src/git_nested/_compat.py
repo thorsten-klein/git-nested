@@ -14,6 +14,8 @@ import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+from . import catfile
+
 if sys.version_info >= (3, 11):  # pragma: no cover -- the branch not taken is the other Python's
     chdir = contextlib.chdir
 else:  # pragma: no cover -- only 3.10 runs this
@@ -43,6 +45,7 @@ def rmtree(path: Path) -> None:
     """shutil.rmtree, also for read-only files: git keeps its objects so on Windows."""
     if not path.exists():
         return
+    catfile.release_all()
     if sys.version_info >= (3, 12):  # pragma: no cover -- the branch not taken is the other Python's
         shutil.rmtree(path, onexc=_make_writable_and_retry)
     else:  # pragma: no cover -- only 3.10 and 3.11 run this

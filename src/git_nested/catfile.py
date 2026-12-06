@@ -3,7 +3,7 @@
 Most of the read-only questions git-nested asks are about objects: what does
 this rev name, what type is it, what is in this blob or tree. Starting git
 for each costs ~15 ms on Windows and ~6 ms on macOS before git does any work.
-Here one `git cat-file --batch` per directory answers all of them for the
+Here one `git cat-file --batch` per repository answers all of them for the
 whole git-nested command, so git itself still resolves every name -- reflogs,
 replace refs, FETCH_HEAD, all of it -- with exactly git's semantics.
 
@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import string
 import subprocess
+import tempfile
 import weakref
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -72,19 +73,40 @@ def _identity(git_dir: Path, common_dir: Path) -> tuple[int, ...]:
     return tuple(value for stat in stats for value in (stat.st_dev, stat.st_ino))
 
 
-class _Batch:
-    """One `git cat-file --batch`, asked in `cwd`."""
+# Every running process, so that all can be ended before a directory is deleted.
+_RUNNING: weakref.WeakSet[_Batch] = weakref.WeakSet()
 
-    def __init__(self, cwd: Path, identity: tuple[int, ...]) -> None:
+
+def release_all() -> None:
+    """End every cat-file process before deleting a directory; they start again on the next lookup.
+
+    On Windows a file a process has open (a pack, say) cannot be deleted.
+    """
+    for batch in list(_RUNNING):
+        batch.close()
+
+
+class _Batch:
+    """One `git cat-file --batch` for the repository of `git_dir`."""
+
+    def __init__(self, git_dir: Path, identity: tuple[int, ...]) -> None:
         self.identity = identity
+        # Run outside of every working tree: on Windows a process holds on to
+        # its directory, which then cannot be deleted -- and git-nested
+        # deletes the temporary worktrees it works in.
         self.process = subprocess.Popen(
-            ['git', 'cat-file', '--batch'],
-            cwd=cwd,
+            ['git', f'--git-dir={git_dir.as_posix()}', 'cat-file', '--batch'],
+            cwd=tempfile.gettempdir(),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
         self._finalizer = weakref.finalize(self, _shut_down, self.process)
+        _RUNNING.add(self)
+
+    @property
+    def alive(self) -> bool:
+        return self._finalizer.alive and self.process.poll() is None
 
     def close(self) -> None:
         self._finalizer()
@@ -113,6 +135,9 @@ def _usable_name(name: str) -> bool:
         and name == name.strip()
         and not any(c in name for c in '\n\r\t')
         and not name.startswith(('-', ':'))
+        # relative to the current directory, which the process does not share
+        and ':./' not in name
+        and ':../' not in name
         and '..' not in name
     )
 
@@ -249,7 +274,7 @@ _HANDLERS: dict[str, Callable[[_Context, list[str]], Answer]] = {
 
 
 class ObjectLookups:
-    """The cat-file processes of one git-nested command, one per directory asked in."""
+    """The cat-file processes of one git-nested command, one per repository asked about."""
 
     def __init__(self) -> None:
         """Start without any process."""
@@ -261,14 +286,13 @@ class ObjectLookups:
             batch.close()
         self._batches.clear()
 
-    def _batch(self, cwd: Path, identity: tuple[int, ...]) -> _Batch:
-        batch = self._batches.get(cwd)
-        if batch is not None and batch.identity != identity:
-            # another repository at the same path
-            batch.close()
-            batch = None
-        if batch is None:
-            batch = self._batches[cwd] = _Batch(cwd, identity)
+    def _batch(self, git_dir: Path, identity: tuple[int, ...]) -> _Batch:
+        batch = self._batches.get(git_dir)
+        # another repository at the same path, or ended by release_all
+        if batch is None or batch.identity != identity or not batch.alive:
+            if batch is not None:
+                batch.close()
+            batch = self._batches[git_dir] = _Batch(git_dir, identity)
         return batch
 
     def answer(self, args: list[str], cwd: Path, git_dir: Path, common_dir: Path, at_top: bool) -> Answer | None:
@@ -277,13 +301,13 @@ class ObjectLookups:
         if handler is None:
             return None
         try:
-            batch = self._batch(cwd, _identity(git_dir, common_dir))
+            batch = self._batch(git_dir, _identity(git_dir, common_dir))
             code, text = handler(_Context(batch, cwd, at_top), args[1:])
         except (_LeaveToGit, ValueError):
             return None
         except OSError:
             # the process (or the repository) is gone; a new one next time
-            gone = self._batches.pop(cwd, None)
+            gone = self._batches.pop(git_dir, None)
             if gone is not None:
                 gone.close()
             return None

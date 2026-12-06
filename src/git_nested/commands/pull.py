@@ -9,7 +9,20 @@ from pathlib import Path
 from typing import cast
 from uuid import uuid4
 
-from .. import content, discovery, filters, gitfile, history, messages, output, patches, refs, submodules, worktree
+from .. import (
+    catfile,
+    content,
+    discovery,
+    filters,
+    gitfile,
+    history,
+    messages,
+    output,
+    patches,
+    refs,
+    submodules,
+    worktree,
+)
 from ..cli import setup
 from ..constants import GITNESTED_FILENAME
 from ..errors import GitNestedError
@@ -197,6 +210,7 @@ def _rewrite_history_with_prefix(
             tip = rewritten[commit]
         return tip
     finally:
+        catfile.release_all()
         shutil.rmtree(scratch, ignore_errors=True)
 
 

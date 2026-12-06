@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from conftest import remove_tree
 
-from git_nested.catfile import ObjectLookups
+from git_nested.catfile import ObjectLookups, release_all
 from git_nested.gitfiles import discover
 
 
@@ -143,6 +143,8 @@ def test_sees_what_git_writes_meanwhile(lookups, repo):
 
 def test_a_repository_replaced_at_the_same_path(lookups, repo, env):
     assert_like_git(lookups, ['rev-parse', 'HEAD'], repo)
+    # as git-nested does before it deletes a directory: Windows keeps open files
+    release_all()
     remove_tree(repo)
     git('init', '-q', str(repo), cwd=env.workspace)
     (repo / 'other').write_text('other\n')
@@ -156,6 +158,13 @@ def test_a_vanished_repository(lookups, repo):
     layout = discover(repo)
     assert_like_git(lookups, ['rev-parse', 'HEAD'], repo)
     gone = repo.parent / 'gone'
+    release_all()
     repo.rename(gone)
     assert lookups.answer(['rev-parse', 'HEAD'], repo, layout.git_dir, layout.common_dir, True) is None
     assert lookups.answer(['rev-parse', 'HEAD'], repo, layout.git_dir, layout.common_dir, True) is None
+
+
+def test_relative_paths_are_left_to_git(lookups, repo):
+    """The process runs elsewhere, so it cannot resolve a path relative to the current directory."""
+    assert_left_to_git(lookups, ['show', 'HEAD:./top'], repo)
+    assert_left_to_git(lookups, ['show', 'HEAD:../top'], repo / 'dir')

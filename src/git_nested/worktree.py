@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+from . import catfile
 from .git import GitRunner
 
 
@@ -69,6 +70,7 @@ def stopped(git: GitRunner, path: Path) -> str | None:
 def remove_worktree(git: GitRunner, worktree: Path | None) -> None:
     """Remove worktree, if there is one."""
     if worktree and worktree.is_dir():
+        catfile.release_all()
         shutil.rmtree(worktree)
         git.run(['worktree', 'prune'])
         _remove_empty_parents(git, worktree)
