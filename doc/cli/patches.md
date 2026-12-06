@@ -36,7 +36,8 @@ Both actions build the same thing in a temporary worktree:
 It does not commit the folder. Commit it yourself.
 
 `verify` only checks. It fails if a change is not in a patch, or if
-`create` would change a patch. Use it in CI.
+`create` would change a patch. Use it in CI. It also fails if `<subdir>`
+or the patches folder has staged changes.
 
 `drop` removes patches, and their changes from `<subdir>`:
 

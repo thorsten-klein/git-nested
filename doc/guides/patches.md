@@ -57,7 +57,8 @@ git nested patches verify ext/lib
 - `create` applies the patches on the upstream commit, with `git am`. What
   HEAD has on top becomes one more patch. Then it writes all patches again.
 - `verify` only checks. It fails if a change is not in a patch, or if
-  `create` would change a patch.
+  `create` would change a patch. It also fails if `ext/lib` or the
+  patches folder has staged changes. Commit them first.
 
 ## Split a patch
 
