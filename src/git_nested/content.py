@@ -192,10 +192,11 @@ def _place_content(git: GitRunner, config: NestedConfig, subdir: Path, nested_co
 
 def _remove_keeping_gitmodules(git: GitRunner, subdir: Path) -> None:
     """Remove subdir from the index. The top .gitmodules stays, though git rm drops the gitlinks of subdir from it."""
-    before = git.check_output(['ls-files', '-s', '--', _GITMODULES])
+    # -z: on Windows, a newline on stdin becomes CRLF, and git keeps the CR in the path
+    before = git.run(['ls-files', '-s', '-z', '--', _GITMODULES]).stdout
     git.run(['rm', '-r', '--', subdir])
-    if before and git.check_output(['ls-files', '-s', '--', _GITMODULES]) != before:
-        git.run(['update-index', '--index-info'], input=f'{before}\n')
+    if before and git.run(['ls-files', '-s', '-z', '--', _GITMODULES]).stdout != before:
+        git.run(['update-index', '-z', '--index-info'], input=before)
         git.run(['checkout', '--', _GITMODULES])
 
 
