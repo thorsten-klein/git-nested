@@ -25,6 +25,7 @@ import weakref
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO, cast
 
 # (exit code, stdout)
 Answer = tuple[int, str]
@@ -90,8 +91,8 @@ class _Batch:
 
     def lookup(self, name: str) -> Object | None:
         """The object `name` names, None if cat-file reports it missing."""
-        stdin, stdout = self.process.stdin, self.process.stdout
-        assert stdin and stdout  # both are pipes, see __init__
+        # both are pipes, see __init__
+        stdin, stdout = cast('IO[bytes]', self.process.stdin), cast('IO[bytes]', self.process.stdout)
         stdin.write(f'{name}\n'.encode('utf-8', 'surrogateescape'))
         stdin.flush()
         header = stdout.readline().decode('utf-8', 'surrogateescape').rstrip('\n')
