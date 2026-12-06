@@ -112,9 +112,23 @@ def _replace(folder: Path, old: list[Path], new: list[Path]) -> None:
         shutil.copyfile(file, folder / file.name)
 
 
+def _check_nothing_staged(git: GitRunner, config: NestedConfig, subdir: Path) -> None:
+    """Refuse staged changes in subdir or its patches folder: verify checks only commits."""
+    folder = subdir / config.patches
+    pathspec = ['--', subdir.as_posix(), folder.as_posix()]
+    staged = git.run(['diff-index', '--quiet', '--cached', '--ignore-submodules', 'HEAD', *pathspec], may_fail=True)
+    if staged.returncode != 0:
+        name = subdir.as_posix()
+        raise GitNestedError(
+            f"{name}: has staged changes; 'git nested patches verify' checks only committed content\n"
+            f"commit them, then run 'git nested patches verify {name}' again"
+        )
+
+
 def _verify(ctx: CommandContext, config: NestedConfig, subdir: Path, subref: str) -> None:
     """Check that `create` would change nothing."""
     git, name = ctx.git, subdir.as_posix()
+    _check_nothing_staged(git, config, subdir)
     old = patches.files(config, subdir)
     with _rebuilt(git, config, subdir, subref, ctx.tmp, add_missing=False) as rebuilt:
         if rebuilt.missing:

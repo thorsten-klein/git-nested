@@ -30,7 +30,15 @@ LOCAL_PREFIX = 'git-nested local:'
 PATCH_GLOB = '*.patch'
 
 # How every patch is written, so that a patch written again is the same.
-FORMAT_PATCH = ['format-patch', '--zero-commit', '--no-signature', '--no-numbered', '--no-cover-letter']
+FORMAT_PATCH = [
+    'format-patch',
+    '--zero-commit',
+    '--no-signature',
+    '--no-numbered',
+    '--no-cover-letter',
+    # short ids differ between git versions
+    '--full-index',
+]
 
 # .gitnested files are not part of the upstream content.
 GITNESTED_EXCLUDE = ':(exclude,glob)**/.gitnested*'

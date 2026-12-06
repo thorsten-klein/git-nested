@@ -669,6 +669,20 @@ def test_patches_verify_finds_a_patch_create_would_change(foo_bar_cloned_and_nes
     assert "'git nested patches create bar' writes them again" in result.output
 
 
+@pytest.mark.parametrize('abbrev', ['7', '12'])
+def test_patches_have_full_object_ids_whatever_core_abbrev(foo_bar_cloned_and_nested, abbrev):
+    env = foo_bar_cloned_and_nested
+    foo = env.workspace / 'foo'
+    env.run(['git', 'config', 'core.abbrev', abbrev], cwd=foo)
+    cmd_git_nested(['config', 'bar', 'patches', FOLDER], cwd=foo)
+    (foo / 'bar' / 'Bar').write_bytes(b"local\n")
+    _commit(env, foo, 'local change')
+    cmd_git_nested('patches create bar', cwd=foo)
+
+    patch = (foo / 'bar' / FOLDER / '0001-TODO-title.patch').read_text()
+    assert re.search(r'^index [0-9a-f]{40}\.\.[0-9a-f]{40} ', patch, re.MULTILINE)
+
+
 def test_patches_create_adds_the_next_patch(foo_bar_cloned_and_nested):
     env = foo_bar_cloned_and_nested
     foo = _with_patches(env)
@@ -722,6 +736,46 @@ def test_patches_verify_finds_a_change_that_is_not_in_a_patch(foo_bar_cloned_and
     assert "Other" in result.output
     assert "'git nested patches create bar' writes the missing one" in result.output
     assert _patch_names(foo) == ['0001-TODO-title.patch']
+
+
+@pytest.mark.parametrize(
+    'path', ['bar/Other', f'bar/{FOLDER}/0002-Other.patch', 'bar/.gitnested'], ids=['subdir', 'patch', 'gitnested']
+)
+def test_patches_verify_refuses_staged_changes(foo_bar_cloned_and_nested, path):
+    env = foo_bar_cloned_and_nested
+    foo = _with_patches(env)
+    file = foo / path
+    file.write_bytes(file.read_bytes() + b"# more\n" if file.exists() else b"more\n")
+    env.run(['git', 'add', path], cwd=foo)
+
+    result = cmd_git_nested('patches verify bar', cwd=foo, check=False)
+    assert result.returncode == 1
+    assert "bar: has staged changes; 'git nested patches verify' checks only committed content" in result.output
+    assert "commit them, then run 'git nested patches verify bar' again" in result.output
+
+
+def test_patches_verify_refuses_staged_changes_in_a_folder_outside_the_subdir(foo_bar_cloned_and_nested):
+    env = foo_bar_cloned_and_nested
+    foo = env.workspace / 'foo'
+    cmd_git_nested(['config', 'bar', 'patches', '../patches/bar'], cwd=foo)
+    (foo / 'bar' / 'Bar').write_bytes(b"local\n")
+    _commit(env, foo, 'local change')
+    cmd_git_nested('patches create bar', cwd=foo)
+    env.run(['git', 'add', '-A'], cwd=foo)
+
+    result = cmd_git_nested('patches verify bar', cwd=foo, check=False)
+    assert result.returncode == 1
+    assert "bar: has staged changes" in result.output
+
+
+def test_patches_verify_takes_staged_changes_outside_the_nested_repo(foo_bar_cloned_and_nested):
+    env = foo_bar_cloned_and_nested
+    foo = _with_patches(env)
+    (foo / 'Elsewhere').write_bytes(b"more\n")
+    env.run(['git', 'add', 'Elsewhere'], cwd=foo)
+
+    result = cmd_git_nested('patches verify bar', cwd=foo)
+    assert result.output.strip().endswith(" with 1 patch")
 
 
 def test_patches_verify_takes_a_patch_file_the_checkout_made_crlf(foo_bar_cloned_and_nested):
