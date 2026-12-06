@@ -7,9 +7,9 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path, PurePath
-from typing import Any  # kwargs forwarded to subprocess.run, whose own stub types them Any
+from typing import Any, cast  # kwargs forwarded to subprocess.run, whose own stub types them Any
 
-from . import output
+from . import fastgit, output
 from .constants import REQUIRED_GIT_VERSION
 from .errors import GitNestedError
 
@@ -71,10 +71,13 @@ class GitRunner:
         # what git-nested costs -- far more on Windows and macOS than on
         # Linux -- and one command often asks the same question many times.
         self._answers: dict[tuple[object, ...], subprocess.CompletedProcess] = {}
+        # The repositories fastgit opened, dropped together with the answers.
+        self._repos: dict[Path, fastgit.Repo | None] = {}
 
     def forget(self) -> None:
         """Drop all cached answers, for when something besides this runner changed the repository."""
         self._answers.clear()
+        self._repos.clear()
 
     def run(self, args: Sequence[str | Path], may_fail: bool = False, **kwargs: Any) -> subprocess.CompletedProcess:  # noqa: ANN401
         """Run git command."""
@@ -83,9 +86,11 @@ class GitRunner:
         cmd = ['git'] + [arg.as_posix() if isinstance(arg, PurePath) else str(arg) for arg in args]
         key = self._cache_key(cmd[1:], kwargs)
         if key is None:
-            self._answers.clear()
+            self.forget()
         elif key in self._answers:
             return self._checked(cmd, self._answers[key], may_fail)
+        elif (fast := self._answer_in_process(cmd, key, may_fail)) is not None:
+            return fast
         output.trace(' '.join(cmd))
         # git writes paths and messages as UTF-8, whatever the locale (cp1252 on
         # Windows). surrogateescape keeps paths that are not UTF-8 intact.
@@ -103,6 +108,25 @@ class GitRunner:
         if key is not None:
             self._answers[key] = result
         return self._checked(cmd, result, may_fail)
+
+    def _answer_in_process(
+        self, cmd: list[str], key: tuple[object, ...], may_fail: bool
+    ) -> subprocess.CompletedProcess | None:
+        """The answer of a read-only command from fastgit, without starting git, if it has one.
+
+        Not for a failure that is not allowed: git runs then, so that its own
+        error message reaches the user.
+        """
+        cwd, _, stdin, env = key
+        if stdin is not None or env is not None:
+            return None
+        answer = fastgit.answer(cmd[1:], self._repos, cast('Path', cwd))
+        if answer is None or (answer[0] != 0 and not may_fail):
+            return None
+        output.trace(f"{' '.join(cmd)} (answered in-process)")
+        result = subprocess.CompletedProcess(cmd, answer[0], answer[1], '')
+        self._answers[key] = result
+        return result
 
     @staticmethod
     def _checked(cmd: list[str], result: subprocess.CompletedProcess, may_fail: bool) -> subprocess.CompletedProcess:
