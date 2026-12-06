@@ -34,7 +34,8 @@ repository.
 | moved a pin | pull the nested repository to the new commit. Your changes stay. Also on another branch: then your changes are rebased onto it |
 | added a submodule | nest it. Its submodules too, unless a `.gitnested` says `submodules: keep` |
 | removed a submodule | remove the nested repository, and its rules in `.gitattributes`. A warning says if you changed it |
-| moved a submodule | move the folder. Your changes stay |
+| made a submodule a plain folder | remove the nested repository, and take upstream's files there |
+| moved a submodule | move the folder, and its rules in `.gitattributes`. Your changes stay |
 | changed a url | write the new `remote` to `.gitnested` |
 
 No gitlink and no `.gitmodules` entry comes back for a nested submodule.

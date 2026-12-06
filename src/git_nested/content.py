@@ -356,6 +356,23 @@ def _write_attributes(git: GitRunner, text: str) -> None:
         git.run(['rm', '-q', '--', _GITATTRIBUTES])
 
 
+def move_upstream_bytes_rules(git: GitRunner, old: str, new: str) -> None:
+    """Make the rules that keep_upstream_bytes added for files in `old` name them in `new`, and stage .gitattributes.
+
+    For a nested repo that moved from `old` to `new`. Its files are at `new` already.
+    """
+    if not _GITATTRIBUTES.is_file():
+        return
+    text = _GITATTRIBUTES.read_text(encoding='utf-8')
+    _, block = split_keep_block(text)
+    files = [path for path in git.check_output(['ls-files', '-z', '--', new]).split('\0') if path]
+    renamed = {_rule(f'{old}{path[len(new) :]}'): _rule(path) for path in files}
+    moved = ''.join(renamed.get(line, line) for line in block.splitlines(keepends=True))
+    if moved != block:
+        _GITATTRIBUTES.write_text(text.replace(block, moved, 1), encoding='utf-8', newline='\n')
+        git.run(['add', '--', _GITATTRIBUTES])
+
+
 def _only_attributes_differ(git: GitRunner, path: str) -> bool:
     """Whether the file has the bytes of its blob, and git shows it as changed only because of attributes."""
     blob = git.check_output(['ls-files', '-s', '--', path]).split()[1:2]
