@@ -36,6 +36,9 @@ def do_pull(
     if upstream_head_commit == config.commit and not flags.update:
         return None
 
+    # Only a rebase gets to a pinned commit on another line
+    if _jumps(git, flags, config, upstream_head_commit):
+        flags = replace(flags, method='rebase')
     branch = refs.nested_branch(git, subref)
     worktree.delete_branch(git, branch, git_tmp)
     if patches.in_use(git, config, subdir):
@@ -116,6 +119,14 @@ def _check_patches(git: GitRunner, flags: Flags, config: NestedConfig, subdir: P
 def _goes_back(git: GitRunner, config: NestedConfig, upstream: str) -> bool:
     """Whether `upstream` is older than the recorded commit."""
     return bool(config.commit) and upstream != config.commit and git.commit_in_rev_list(upstream, config.commit)
+
+
+def _jumps(git: GitRunner, flags: Flags, config: NestedConfig, upstream: str) -> bool:
+    """Whether the pull asks for the commit `upstream`, and it is on another line than the recorded commit.
+
+    For example, a superproject pins a submodule on another branch.
+    """
+    return bool(config.commit) and flags.branch == upstream and not git.commit_in_rev_list(config.commit, upstream)
 
 
 def _without_ignored(

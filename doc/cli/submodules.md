@@ -31,7 +31,7 @@ repository.
 
 | Upstream did | `update` does |
 |---|---|
-| moved a pin | pull the nested repository to the new commit. Your changes stay |
+| moved a pin | pull the nested repository to the new commit. Your changes stay. Also on another branch: then your changes are rebased onto it |
 | added a submodule | nest it. Its submodules too, unless a `.gitnested` says `submodules: keep` |
 | removed a submodule | remove the nested repository. A warning says if you changed it |
 | moved a submodule | move the folder. Your changes stay |
