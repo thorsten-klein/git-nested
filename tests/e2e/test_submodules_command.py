@@ -800,26 +800,9 @@ def test_update_keeps_a_moved_submodule_if_the_path_is_taken(fork):
 # ============================================================================
 
 
-def _fork_with_crlf_bat(env, path='sub'):
-    """Upstream bar has '*.bat text eol=crlf', and the submodule `path` with a CRLF make.bat. Fork it and nest it."""
-    foo = env.workspace / 'foo'
-    (foo / 'make.bat').write_bytes(b"echo hi\r\n")
-    env.run(['git', '-c', 'core.autocrlf=false', 'add', 'make.bat'], cwd=foo)
-    env.run(['git', 'commit', '-qm', 'make.bat'], cwd=foo)
-    env.run(['git', 'push', '-q'], cwd=foo)
-    bar = env.workspace / 'bar'
-    (bar / '.gitattributes').write_text("*.bat text eol=crlf\n")
-    env.run(['git', 'add', '.gitattributes'], cwd=bar)
-    _upstream_adds_submodule(env, env.upstream / 'foo', path)
-    env.fork = env.workspace / 'fork'
-    clone_repo((env.upstream / 'bar').as_posix(), env.fork)
-    cmd_git_nested('submodules init', cwd=env.fork)
-    assert f'/{path}/make.bat -text -eol' in (env.fork / '.gitattributes').read_text()
-
-
 def test_update_moves_the_gitattributes_rules_with_a_moved_submodule(foo_bar_cloned):
     env = foo_bar_cloned
-    _fork_with_crlf_bat(env)
+    _fork_with_a_bat_file(env, 'sub')
     bar = env.workspace / 'bar'
     (bar / 'ext').mkdir()
     env.run(['git', 'mv', 'sub', 'ext/sub'], cwd=bar)
@@ -944,8 +927,15 @@ def test_upstream_changes_to_gitmodules_stay_out_of_nested_repos(foo_bar_cloned)
 def test_update_follows_a_case_only_rename(fork):
     """On macOS and Windows, Sub and sub are the same folder. It is not taken."""
     env = fork
-    env.run(['git', 'mv', 'sub', 'Sub'], cwd=env.workspace / 'bar')
-    _push_bar(env, 'rename sub to Sub')
+    bar = env.workspace / 'bar'
+    # In the index only: on macOS, git mv refuses a new case for a submodule
+    pin = git_rev_parse(['HEAD'], cwd=bar / 'sub')
+    env.run(['git', 'rm', '-q', '--cached', 'sub'], cwd=bar)
+    env.run(['git', 'update-index', '--add', '--cacheinfo', f'160000,{pin},Sub'], cwd=bar)
+    env.run(['git', 'config', '-f', '.gitmodules', 'submodule.sub.path', 'Sub'], cwd=bar)
+    env.run(['git', 'add', '.gitmodules'], cwd=bar)
+    env.run(['git', 'commit', '-qm', 'rename sub to Sub'], cwd=bar)
+    env.run(['git', 'push', '-q'], cwd=bar)
 
     _fetch_and_update(env)
 
