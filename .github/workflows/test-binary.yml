@@ -78,4 +78,4 @@ jobs:
         env:
           GIT_NESTED_EXE: ${{ github.workspace }}/bin/git-nested
           PYTHONIOENCODING: utf-8
-        run: uv run pytest -v -n=auto -W error
+        run: uv run pytest -v -n=auto --dist=worksteal -W error
