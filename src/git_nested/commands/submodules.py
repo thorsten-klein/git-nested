@@ -858,7 +858,13 @@ def _apply_skip(_ctx: CommandContext, step: _Step) -> None:
 
 def _apply_move(ctx: CommandContext, step: _Step) -> None:
     Path(step.to).parent.mkdir(parents=True, exist_ok=True)
-    ctx.git.run(['mv', '--', step.path, step.to])
+    if step.path.casefold() == step.to.casefold():
+        # macOS, Windows: `git mv sub Sub` moves sub into itself
+        between = f'{step.to}.git-nested-move'
+        ctx.git.run(['mv', '--', step.path, between])
+        ctx.git.run(['mv', '--', between, step.to])
+    else:
+        ctx.git.run(['mv', '--', step.path, step.to])
     content.move_upstream_bytes_rules(ctx.git, step.path, step.to)
     message = f"git nested submodules: move {step.path} to {step.to}"
     content.commit_gitnested_update(ctx.git, ctx.flags, Path(step.to), message)
