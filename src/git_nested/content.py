@@ -147,7 +147,7 @@ def keep_inner_nested(git: GitRunner, flags: Flags, config: NestedConfig, subdir
     One that git skips, `update = none`, stays a submodule.
     """
     drop_new = flags.recurse_submodules and not (config.filter or config.exclude)
-    gitmodules = subdir / '.gitmodules'
+    gitmodules = subdir / _GITMODULES
     for path, _ in submodules.gitlinks(git, subdir):
         relative = path.removeprefix(f'{subdir.as_posix()}/')
         if not flags.force and _was_nested(git, head, path):
@@ -192,11 +192,11 @@ def _place_content(git: GitRunner, config: NestedConfig, subdir: Path, nested_co
 
 def _remove_keeping_gitmodules(git: GitRunner, subdir: Path) -> None:
     """Remove subdir from the index. The top .gitmodules stays, though git rm drops the gitlinks of subdir from it."""
-    before = git.check_output(['ls-files', '-s', '--', '.gitmodules'])
+    before = git.check_output(['ls-files', '-s', '--', _GITMODULES])
     git.run(['rm', '-r', '--', subdir])
-    if before and git.check_output(['ls-files', '-s', '--', '.gitmodules']) != before:
+    if before and git.check_output(['ls-files', '-s', '--', _GITMODULES]) != before:
         git.run(['update-index', '--index-info'], input=f'{before}\n')
-        git.run(['checkout', '--', '.gitmodules'])
+        git.run(['checkout', '--', _GITMODULES])
 
 
 def matches_upstream(git: GitRunner, subdir: Path, upstream_commit: str, ignored: tuple[str, ...] = ()) -> bool:
@@ -214,6 +214,7 @@ def matches_upstream(git: GitRunner, subdir: Path, upstream_commit: str, ignored
 
 
 _GITATTRIBUTES = Path('.gitattributes')
+_GITMODULES = Path('.gitmodules')
 _KEEP_BYTES_HEADER = "# git-nested: files that stay as upstream has them\n"
 
 

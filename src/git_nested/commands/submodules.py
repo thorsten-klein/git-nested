@@ -238,7 +238,7 @@ def _update(ctx: CommandContext, args: list[str]) -> None:
         return
     _finish_merge(git, ctx.flags)
     _run_steps(ctx, state)
-    _map_inner(git, replace(ctx.flags, single_commit=bool(state['single'])))
+    _map_inner(git, cast('Flags', replace(ctx.flags, single_commit=bool(state['single']))))
     if state['single']:
         _fold_into_merge(git, ctx.flags, _merge_commit(git, state['target']))
     state_file.unlink()
