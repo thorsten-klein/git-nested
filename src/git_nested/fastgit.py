@@ -17,14 +17,44 @@ includes in config files), and paths that git would print quoted.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
+import ssl
 import string
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import cast
 
-import pygit2
+
+@contextlib.contextmanager
+def usable_cert_locations() -> Iterator[None]:
+    """Make importing pygit2 work where Python knows no CA certificates.
+
+    On import pygit2 hands Python's default CA file and directory to
+    libgit2, which fails if neither exists -- as in a binary frozen on one
+    distro and run on another, which keeps its CA files elsewhere. Nothing
+    here uses libgit2's TLS (git itself does all network access), so for the
+    import any existing directory will do. The environment is restored
+    afterwards: git and its children must see the user's own.
+    """
+    paths = ssl.get_default_verify_paths()
+    if paths.cafile or paths.capath:
+        yield
+        return
+    saved = os.environ.get(paths.openssl_capath_env)
+    os.environ[paths.openssl_capath_env] = str(Path(__file__).parent)
+    try:
+        yield
+    finally:
+        if saved is None:
+            del os.environ[paths.openssl_capath_env]
+        else:
+            os.environ[paths.openssl_capath_env] = saved
+
+
+with usable_cert_locations():
+    import pygit2
 
 # (exit code, stdout)
 Answer = tuple[int, str]

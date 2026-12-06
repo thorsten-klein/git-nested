@@ -6,12 +6,18 @@ cover the rest: the edges where fastgit must hand over to git.
 """
 
 import os
+import ssl
 import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import git_nested
 from git_nested import fastgit
+from git_nested import git as git_module
+from git_nested.git import GitRunner
 
 
 def git(*args, cwd, check=True):
@@ -278,3 +284,39 @@ def test_a_bare_repository(repo, env):
     git('clone', '-q', '--bare', str(repo), str(bare), cwd=env.workspace)
     assert_left_to_git(['rev-parse', '--show-prefix'], bare)
     assert_like_git(['ls-tree', '-r', 'HEAD'], bare)
+
+
+def test_imports_where_python_knows_no_ca_certificates(env):
+    """As a binary frozen on one distro does on another: pygit2 alone fails to import there."""
+    nowhere = str(env.tmp / 'nowhere')
+    environment = {**os.environ, 'SSL_CERT_FILE': nowhere, 'SSL_CERT_DIR': nowhere}
+    bare = subprocess.run([sys.executable, '-c', 'import pygit2'], env=environment, capture_output=True, check=False)
+    assert bare.returncode != 0
+    check = "import os, git_nested.fastgit; assert os.environ['SSL_CERT_DIR'] == os.environ['SSL_CERT_FILE']"
+    subprocess.run([sys.executable, '-c', check], env=environment, check=True)
+
+
+def test_cert_locations_are_restored(monkeypatch):
+    # what Python reports when neither CA location exists (its stubs allow no None)
+    nothing = SimpleNamespace(cafile=None, capath=None, openssl_capath_env='SSL_CERT_DIR')
+    monkeypatch.setattr(ssl, 'get_default_verify_paths', lambda: nothing)
+    monkeypatch.delenv('SSL_CERT_DIR', raising=False)
+    with fastgit.usable_cert_locations():
+        assert Path(os.environ['SSL_CERT_DIR']).is_dir()
+    assert 'SSL_CERT_DIR' not in os.environ
+    monkeypatch.setenv('SSL_CERT_DIR', 'mine')
+    with fastgit.usable_cert_locations():
+        pass
+    assert os.environ['SSL_CERT_DIR'] == 'mine'
+
+
+def test_git_answers_when_pygit2_cannot_be_loaded(repo, monkeypatch):
+    monkeypatch.delattr(git_nested, 'fastgit')
+    monkeypatch.setitem(sys.modules, 'git_nested.fastgit', None)
+    git_module._fastgit.cache_clear()
+    try:
+        assert git_module._fastgit() is None
+        head = GitRunner().check_output(['rev-parse', 'HEAD'], cwd=repo)
+    finally:
+        git_module._fastgit.cache_clear()
+    assert head == git('rev-parse', 'HEAD', cwd=repo).stdout.strip()

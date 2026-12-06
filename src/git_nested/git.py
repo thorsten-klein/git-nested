@@ -2,16 +2,29 @@
 
 from __future__ import annotations
 
+import functools
 import re
 import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path, PurePath
+from types import ModuleType
 from typing import Any, cast  # kwargs forwarded to subprocess.run, whose own stub types them Any
 
-from . import fastgit, output
+from . import output
 from .constants import REQUIRED_GIT_VERSION
 from .errors import GitNestedError
+
+
+@functools.cache
+def _fastgit() -> ModuleType | None:
+    """The fastgit module, or None if pygit2 cannot be loaded here -- git answers everything then."""
+    try:
+        from . import fastgit  # noqa: PLC0415 -- deliberately guarded
+    except Exception:  # whatever breaks pygit2, git still works
+        return None
+    return fastgit
+
 
 # The version of each git binary, so it is asked only once per process.
 # The test suite runs many commands in one process.
@@ -72,7 +85,7 @@ class GitRunner:
         # Linux -- and one command often asks the same question many times.
         self._answers: dict[tuple[object, ...], subprocess.CompletedProcess] = {}
         # The repositories fastgit opened, dropped together with the answers.
-        self._repos: dict[Path, fastgit.Repo | None] = {}
+        self._repos: dict[Path, object] = {}
 
     def forget(self) -> None:
         """Drop all cached answers, for when something besides this runner changed the repository."""
@@ -120,7 +133,8 @@ class GitRunner:
         cwd, _, stdin, env = key
         if stdin is not None or env is not None:
             return None
-        answer = fastgit.answer(cmd[1:], self._repos, cast('Path', cwd))
+        fastgit = _fastgit()
+        answer = fastgit.answer(cmd[1:], self._repos, cast('Path', cwd)) if fastgit else None
         if answer is None or (answer[0] != 0 and not may_fail):
             return None
         output.trace(f"{' '.join(cmd)} (answered in-process)")
