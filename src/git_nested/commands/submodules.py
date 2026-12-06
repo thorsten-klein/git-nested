@@ -825,7 +825,7 @@ def _apply_move(ctx: CommandContext, step: _Step) -> None:
 def _apply_remove(ctx: CommandContext, step: _Step) -> None:
     if step.note:
         output.warn(f"{step.path}: {step.note}")
-    ctx.git.run(['rm', '-r', '-q', '--', step.path])
+    content.remove_nested(ctx.git, Path(step.path))
     content.commit_gitnested_update(ctx.git, ctx.flags, Path(step.path), f"git nested submodules: remove {step.path}")
     output.say(f"{step.path}: removed, upstream dropped it")
 

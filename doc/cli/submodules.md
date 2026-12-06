@@ -33,7 +33,7 @@ repository.
 |---|---|
 | moved a pin | pull the nested repository to the new commit. Your changes stay |
 | added a submodule | nest it. Its submodules too, unless a `.gitnested` says `submodules: keep` |
-| removed a submodule | remove the nested repository. A warning says if you changed it |
+| removed a submodule | remove the nested repository, and its rules in `.gitattributes`. A warning says if you changed it |
 | moved a submodule | move the folder. Your changes stay |
 | changed a url | write the new `remote` to `.gitnested` |
 

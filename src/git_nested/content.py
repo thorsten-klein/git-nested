@@ -312,6 +312,40 @@ def split_keep_block(text: str) -> tuple[str, str]:
     return ''.join(lines[:start] + lines[end + 1 :]), ''.join(lines[start : end + 1])
 
 
+def remove_nested(git: GitRunner, subdir: Path) -> None:
+    """Remove subdir, and the rules that keep_upstream_bytes added for its files. Stage it all.
+
+    The block goes when its last rule goes.
+    """
+    files = [path for path in git.check_output(['ls-files', '-z', '--', subdir]).split('\0') if path]
+    # First the files: with the rules gone, git would see them as changed, and refuse
+    git.run(['rm', '-r', '-q', '--', subdir])
+    if _GITATTRIBUTES.is_file():
+        _drop_rules(git, files)
+
+
+def _drop_rules(git: GitRunner, files: list[str]) -> None:
+    """Drop the rules for `files` from git-nested's block in .gitattributes."""
+    text = _GITATTRIBUTES.read_text(encoding='utf-8')
+    _, block = split_keep_block(text)
+    # An older git-nested wrote only '-text'
+    gone = {_rule(path) for path in files} | {_rule(path).replace(' -eol', '') for path in files}
+    rules = block.splitlines(keepends=True)[1:]
+    kept = [line for line in rules if line not in gone]
+    if len(kept) == len(rules):
+        return
+    _write_attributes(git, text.replace(block, ''.join([_KEEP_BYTES_HEADER, *kept]) if kept else '', 1))
+
+
+def _write_attributes(git: GitRunner, text: str) -> None:
+    """Write and stage .gitattributes. Remove it if `text` is empty."""
+    if text.strip():
+        _GITATTRIBUTES.write_text(text, encoding='utf-8', newline='\n')
+        git.run(['add', '--', _GITATTRIBUTES])
+    else:
+        git.run(['rm', '-q', '--', _GITATTRIBUTES])
+
+
 def _only_attributes_differ(git: GitRunner, path: str) -> bool:
     """Whether the file has the bytes of its blob, and git shows it as changed only because of attributes."""
     blob = git.check_output(['ls-files', '-s', '--', path]).split()[1:2]
