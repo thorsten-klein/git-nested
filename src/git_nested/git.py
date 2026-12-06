@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path, PurePath
 from typing import Any, cast  # kwargs forwarded to subprocess.run, whose own stub types them Any
 
-from . import gitfiles, output
+from . import catfile, gitfiles, output
 from .constants import REQUIRED_GIT_VERSION
 from .errors import GitNestedError
 
@@ -73,6 +73,12 @@ class GitRunner:
         self._answers: dict[tuple[object, ...], subprocess.CompletedProcess] = {}
         # Answers that need no git at all, see gitfiles.
         self._local = gitfiles.LocalAnswers()
+        # Object lookups through long-running cat-file processes, see catfile.
+        self._objects = catfile.ObjectLookups()
+
+    def close(self) -> None:
+        """End the cat-file processes this runner started."""
+        self._objects.close()
 
     def forget(self) -> None:
         """Drop all cached answers, for when something besides this runner changed the repository."""
@@ -122,13 +128,20 @@ class GitRunner:
         cwd, _, stdin, env = key
         if stdin is not None or env is not None:
             return None
-        answer = self._local.answer(cmd[1:], cast('Path', cwd))
+        answer = self._local.answer(cmd[1:], cast('Path', cwd)) or self._lookup_object(cmd[1:], cast('Path', cwd))
         if answer is None or (answer[0] != 0 and not may_fail):
             return None
         output.trace(f"{' '.join(cmd)} (answered without git)")
         result = subprocess.CompletedProcess(cmd, answer[0], answer[1], '')
         self._answers[key] = result
         return result
+
+    def _lookup_object(self, args: list[str], cwd: Path) -> tuple[int, str] | None:
+        """The answer to a question about objects from a cat-file process, in a repository git accepted."""
+        layout = self._local.accepted_layout(cwd)
+        if layout is None:
+            return None
+        return self._objects.answer(args, cwd, layout.git_dir, layout.common_dir, layout.at_top)
 
     @staticmethod
     def _checked(cmd: list[str], result: subprocess.CompletedProcess, may_fail: bool) -> subprocess.CompletedProcess:

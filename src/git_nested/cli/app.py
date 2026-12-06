@@ -44,6 +44,7 @@ class GitNestedCommand:
             raise
         finally:
             detach()
+            self.git.close()
 
     def _run(self, args: list[str]) -> None:
         """Parse `args` and run the command it names, with output already wired up."""

@@ -193,13 +193,18 @@ class LocalAnswers:
         if layout is not None:
             self._accepted.add(layout.git_dir)
 
+    def accepted_layout(self, cwd: Path) -> Layout | None:
+        """The layout of the repository of `cwd`, if git accepted that repository."""
+        layout = self._layout(cwd)
+        return layout if layout is not None and layout.git_dir in self._accepted else None
+
     def answer(self, args: list[str], cwd: Path) -> Answer | None:
         """(exit code, stdout) of `git <args>` in `cwd`, or None to run git for it."""
         handler = _HANDLERS.get(args[0]) if args else None
         if handler is None:
             return None
-        layout = self._layout(cwd)
-        if layout is None or layout.git_dir not in self._accepted:
+        layout = self.accepted_layout(cwd)
+        if layout is None:
             return None
         try:
             return handler(layout, args[1:])
