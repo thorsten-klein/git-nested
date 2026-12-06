@@ -179,7 +179,7 @@ def _place_content(git: GitRunner, config: NestedConfig, subdir: Path, nested_co
     """Replace whatever subdir/ holds with the (filtered) tree of nested_commit_ref."""
     if git.check_output(['ls-files', '--', subdir], may_fail=True):
         output.verbose("removing the old subdir content")
-        git.run(['rm', '-r', '--', subdir])
+        _remove_keeping_gitmodules(git, subdir)
 
     output.verbose(f"placing the upstream content in {subdir.as_posix()}/")
     if config.path:
@@ -188,6 +188,15 @@ def _place_content(git: GitRunner, config: NestedConfig, subdir: Path, nested_co
         filters.place_filtered_content(git, subdir, config.filter or [], config.exclude or [], nested_commit_ref)
     else:
         git.run(['read-tree', f'--prefix={subdir.as_posix()}', '-u', nested_commit_ref])
+
+
+def _remove_keeping_gitmodules(git: GitRunner, subdir: Path) -> None:
+    """Remove subdir from the index. The top .gitmodules stays, though git rm drops the gitlinks of subdir from it."""
+    before = git.check_output(['ls-files', '-s', '--', '.gitmodules'])
+    git.run(['rm', '-r', '--', subdir])
+    if before and git.check_output(['ls-files', '-s', '--', '.gitmodules']) != before:
+        git.run(['update-index', '--index-info'], input=f'{before}\n')
+        git.run(['checkout', '--', '.gitmodules'])
 
 
 def matches_upstream(git: GitRunner, subdir: Path, upstream_commit: str, ignored: tuple[str, ...] = ()) -> bool:

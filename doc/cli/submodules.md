@@ -43,6 +43,11 @@ Nested repositories that you added yourself are not touched.
 A submodule with `update = none` in `.gitmodules` stays a submodule, as in
 git. git does not check those out either.
 
+A submodule inside a nested repository can stay a submodule too: with
+`update = none`, or without `--recursive`. Then `init` and `update` give
+it an entry in the top `.gitmodules`, with the url resolved. So
+`git submodule` knows it, as in a normal clone.
+
 ## Arguments
 
 | Argument | Meaning |

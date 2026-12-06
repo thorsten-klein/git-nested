@@ -112,6 +112,7 @@ def _nest_all(git: GitRunner, flags: Flags) -> None:
     choice = cast('Flags', replace(flags, submodules='nest' if flags.recursive else 'keep', hint='--recursive'))
     for path in links:
         init.init_from_submodule(git, choice, Path(path), flags.resolve_relative)
+    _map_inner(git, flags)
 
 
 def _selected(git: GitRunner, flags: Flags) -> list[str]:
@@ -237,6 +238,7 @@ def _update(ctx: CommandContext, args: list[str]) -> None:
         return
     _finish_merge(git, ctx.flags)
     _run_steps(ctx, state)
+    _map_inner(git, replace(ctx.flags, single_commit=bool(state['single'])))
     if state['single']:
         _fold_into_merge(git, ctx.flags, _merge_commit(git, state['target']))
     state_file.unlink()
@@ -250,6 +252,13 @@ def _run_steps(ctx: CommandContext, state: dict[str, str]) -> None:
         if step.what == 'pull' and ctx.flags.resume:
             _finish_pending(steps_ctx, step.path)
         _APPLY[step.what](steps_ctx, step)
+
+
+def _map_inner(git: GitRunner, flags: Flags) -> None:
+    """Commit the .gitmodules entries that git submodule needs for the submodules inside nested repos."""
+    if submodules.map_inner(git):
+        message = "git nested submodules: map the submodules inside nested repos in .gitmodules"
+        content.commit_gitnested_update(git, flags, Path(_GITMODULES), message)
 
 
 def _merge_commit(git: GitRunner, target: str) -> str:
