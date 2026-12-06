@@ -796,6 +796,165 @@ def test_update_keeps_a_moved_submodule_if_the_path_is_taken(fork):
 
 
 # ============================================================================
+# More changes upstream makes
+# ============================================================================
+
+
+def _fork_with_crlf_bat(env, path='sub'):
+    """Upstream bar has '*.bat text eol=crlf', and the submodule `path` with a CRLF make.bat. Fork it and nest it."""
+    foo = env.workspace / 'foo'
+    (foo / 'make.bat').write_bytes(b"echo hi\r\n")
+    env.run(['git', '-c', 'core.autocrlf=false', 'add', 'make.bat'], cwd=foo)
+    env.run(['git', 'commit', '-qm', 'make.bat'], cwd=foo)
+    env.run(['git', 'push', '-q'], cwd=foo)
+    bar = env.workspace / 'bar'
+    (bar / '.gitattributes').write_text("*.bat text eol=crlf\n")
+    env.run(['git', 'add', '.gitattributes'], cwd=bar)
+    _upstream_adds_submodule(env, env.upstream / 'foo', path)
+    env.fork = env.workspace / 'fork'
+    clone_repo((env.upstream / 'bar').as_posix(), env.fork)
+    cmd_git_nested('submodules init', cwd=env.fork)
+    assert f'/{path}/make.bat -text -eol' in (env.fork / '.gitattributes').read_text()
+
+
+def test_update_moves_the_gitattributes_rules_with_a_moved_submodule(foo_bar_cloned):
+    env = foo_bar_cloned
+    _fork_with_crlf_bat(env)
+    bar = env.workspace / 'bar'
+    (bar / 'ext').mkdir()
+    env.run(['git', 'mv', 'sub', 'ext/sub'], cwd=bar)
+    _push_bar(env, 'move sub')
+
+    _fetch_and_update(env)
+
+    rules = (env.fork / '.gitattributes').read_text()
+    assert '/ext/sub/make.bat -text -eol\n' in rules
+    assert '\n/sub/make.bat' not in rules
+    assert (env.fork / 'ext' / 'sub' / 'make.bat').read_bytes() == b"echo hi\r\n"
+    _assert_flat(env, env.fork)
+
+
+def test_update_removes_a_submodule_that_keeps_a_submodule(foo_bar_cloned):
+    """mid keeps inner as a submodule. git takes mid/.gitmodules for the .gitmodules that init removed."""
+    env = foo_bar_cloned
+    _upstream_adds_submodule(env, _make_mid(env), 'mid')
+    env.fork = env.workspace / 'fork'
+    clone_repo((env.upstream / 'bar').as_posix(), env.fork)
+    cmd_git_nested('submodules init', cwd=env.fork)
+    env.run(['git', 'rm', '-q', 'mid'], cwd=env.workspace / 'bar')
+    _push_bar(env, 'drop mid')
+
+    _fetch_and_update(env)
+
+    assert not (env.fork / 'mid').exists()
+    _assert_flat(env, env.fork)
+
+
+def test_update_takes_the_files_of_a_submodule_that_became_a_folder(fork):
+    env = fork
+    bar = env.workspace / 'bar'
+    env.run(['git', 'rm', '-q', 'sub'], cwd=bar)
+    (bar / 'sub').mkdir(exist_ok=True)
+    (bar / 'sub' / 'plain').write_text("plain\n")
+    env.run(['git', 'add', 'sub'], cwd=bar)
+    _push_bar(env, 'sub is a folder now')
+
+    _fetch_and_update(env)
+
+    assert (env.fork / 'sub' / 'plain').is_file()
+    assert not (env.fork / 'sub' / '.gitnested').exists()
+    assert not (env.fork / 'sub' / 'Foo').exists()
+    _assert_flat(env, env.fork)
+
+
+def test_update_nests_a_folder_that_became_a_submodule(fork):
+    env = fork
+    bar = env.workspace / 'bar'
+    env.add_new_files('lib/old', cwd=bar)
+    env.run(['git', 'push', '-q'], cwd=bar)
+    env.run(['git', 'fetch', '-q'], cwd=env.fork)
+    _update(env, 'origin/master')
+    env.run(['git', 'rm', '-rq', 'lib'], cwd=bar)
+    env.run(['git', 'commit', '-qm', 'drop lib'], cwd=bar)
+    _upstream_adds_submodule(env, env.upstream / 'foo', 'lib')
+
+    _fetch_and_update(env)
+
+    assert (env.fork / 'lib' / '.gitnested').is_file()
+    assert not (env.fork / 'lib' / 'old').exists()
+    _assert_flat(env, env.fork)
+
+
+def test_update_follows_a_submodule_that_moved_and_got_a_new_pin(fork):
+    env = fork
+    env.modify_files('sub/Foo', text='local', cwd=env.fork)
+    bar = env.workspace / 'bar'
+    (bar / 'ext').mkdir()
+    env.run(['git', 'mv', 'sub', 'ext/sub'], cwd=bar)
+    env.add_new_files('FooNew', cwd=env.workspace / 'foo')
+    env.run(['git', 'push', '-q'], cwd=env.workspace / 'foo')
+    env.run(['git', 'pull', '-q'], cwd=bar / 'ext' / 'sub')
+    _push_bar(env, 'move and bump sub')
+
+    _fetch_and_update(env)
+
+    assert (env.fork / 'ext' / 'sub' / 'FooNew').is_file()
+    assert 'local' in (env.fork / 'ext' / 'sub' / 'Foo').read_text()
+    _assert_flat(env, env.fork)
+
+
+def test_update_removes_a_deeper_submodule_that_its_parent_dropped(foo_bar_cloned):
+    env = foo_bar_cloned
+    _upstream_adds_submodule(env, _make_mid(env), 'mid')
+    env.fork = env.workspace / 'fork'
+    clone_repo((env.upstream / 'bar').as_posix(), env.fork)
+    cmd_git_nested('submodules init --recursive', cwd=env.fork)
+    mid = env.workspace / 'mid'
+    env.run(['git', 'rm', '-q', 'inner'], cwd=mid)
+    env.run(['git', 'commit', '-qm', 'drop inner'], cwd=mid)
+    env.run(['git', 'push', '-q', 'origin', 'master'], cwd=mid)
+    env.run(['git', 'pull', '-q', 'origin', 'master'], cwd=env.workspace / 'bar' / 'mid')
+    _push_bar(env, 'bump mid')
+
+    preview = _fetch_and_update(env, '--dry-run').output
+    _fetch_and_update(env)
+
+    assert 'mid/inner: would remove' in preview
+    assert not (env.fork / 'mid' / 'inner').exists()
+    _assert_flat(env, env.fork)
+
+
+def test_upstream_changes_to_gitmodules_stay_out_of_nested_repos(foo_bar_cloned):
+    """init removed the top .gitmodules. git may take mid/.gitmodules for it, renamed."""
+    env = foo_bar_cloned
+    _upstream_adds_submodule(env, _make_mid(env), 'mid')
+    env.fork = env.workspace / 'fork'
+    clone_repo((env.upstream / 'bar').as_posix(), env.fork)
+    cmd_git_nested('submodules init', cwd=env.fork)
+    before = (env.fork / 'mid' / '.gitmodules').read_text()
+    _upstream_adds_submodule(env, env.upstream / 'foo', 'other')
+
+    _fetch_and_update(env)
+
+    assert (env.fork / 'mid' / '.gitmodules').read_text() == before
+    assert (env.fork / 'other' / '.gitnested').is_file()
+    assert 'mid: matches upstream' in cmd_git_nested('verify mid', cwd=env.fork).output
+
+
+def test_update_follows_a_case_only_rename(fork):
+    """On macOS and Windows, Sub and sub are the same folder. It is not taken."""
+    env = fork
+    env.run(['git', 'mv', 'sub', 'Sub'], cwd=env.workspace / 'bar')
+    _push_bar(env, 'rename sub to Sub')
+
+    _fetch_and_update(env)
+
+    assert env.run(['git', 'ls-files', '--', 'Sub/.gitnested'], cwd=env.fork).output.strip() == 'Sub/.gitnested'
+    assert env.run(['git', 'ls-files', '--', 'sub'], cwd=env.fork).output == ''
+    _assert_flat(env, env.fork)
+
+
+# ============================================================================
 # submodules init: errors and relative urls
 # ============================================================================
 

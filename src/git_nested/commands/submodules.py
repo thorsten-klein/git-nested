@@ -424,9 +424,33 @@ def _merging(git: GitRunner) -> bool:
 
 
 def _start_merge(git: GitRunner, ref: str) -> None:
-    result = git.run(['merge', '-q', '--no-commit', '--no-ff', ref], may_fail=True)
+    """Merge `ref`, and do not commit.
+
+    Git may take a file of a nested repo for a renamed file of upstream.
+    For example, for the .gitmodules that init removed. Then upstream's
+    changes to it would go into the nested repo. So then merge again, with
+    exact renames only. git 2.43 still finds renames with no-renames here.
+    """
+    _merge(git, ref)
+    if _touches_nested(git, ref):
+        git.run(['merge', '--abort'])
+        _merge(git, ref, '-X', 'find-renames=100%')
+
+
+def _merge(git: GitRunner, ref: str, *options: str) -> None:
+    result = git.run(['merge', '-q', '--no-commit', '--no-ff', *options, ref], may_fail=True)
     if not _merging(git):
         raise GitNestedError(f"the merge of {ref} failed:\n{result.stdout}{result.stderr}")
+
+
+def _touches_nested(git: GitRunner, ref: str) -> bool:
+    """Whether the merge changed a file in a nested repo that `ref` does not have."""
+    changed = [path for path in git.check_output(['diff', '--name-only', '-z', 'HEAD']).split('\0') if path]
+    inside = [path for path in changed if any(_is_nested(parent) for parent in Path(path).parents[:-1])]
+    if not inside:
+        return False
+    upstream = git.check_output(['ls-tree', '-r', '-z', '--name-only', ref, '--', *inside]).split('\0')
+    return bool(set(inside) - set(upstream))
 
 
 def _drop_gitlinks(git: GitRunner, state: dict[str, str]) -> None:
@@ -535,7 +559,7 @@ def _conflicts(git: GitRunner, cwd: Path | None = None) -> list[str]:
 
 
 def _remove_if_empty(path: Path) -> None:
-    """A gitlink leaves an empty folder behind."""
+    """Remove `path` if it is an empty folder. A gitlink leaves one behind."""
     if path.is_dir() and not any(path.iterdir()):
         path.rmdir()
 
@@ -629,7 +653,7 @@ class _Step:
         """What the step does, in a few words."""
         return {
             'move': f"move to {self.to}",
-            'remove': "remove",
+            'remove': "remove" + (", upstream has plain files there" if self.to else ''),
             'nest': f"nest at {self.to[:12]}",
             'pull': f"pull to {self.to[:12]}" + (f" from {self.url}" if self.url else ''),
             'url': f"set remote to {self.url}",
@@ -670,7 +694,7 @@ def _plan(git: GitRunner, state: dict[str, str]) -> list[_Step]:
     """What to do so that the nested repos match the submodules of the target."""
     old, new = submodules.gitlinks_at(git, state['base']), submodules.gitlinks_at(git, state['target'])
     old_modules, new_modules = _modules_at(git, state['base']), _modules_at(git, state['target'])
-    steps, moved = _plan_gone(git, old, new, old_modules, new_modules)
+    steps, moved = _plan_gone(git, (old, new), old_modules, new_modules, state['target'])
     kept = _kept(git, 'HEAD', state['target'])
     old_url_of = dict(old_modules.values())
     for path, pin in sorted(new.items()):
@@ -681,32 +705,41 @@ def _plan(git: GitRunner, state: dict[str, str]) -> list[_Step]:
 
 def _plan_gone(
     git: GitRunner,
-    old: dict[str, str],
-    new: dict[str, str],
+    links: tuple[dict[str, str], dict[str, str]],
     old_modules: dict[str, tuple[str, str]],
     new_modules: dict[str, tuple[str, str]],
+    target: str,
 ) -> tuple[list[_Step], dict[str, str]]:
-    """What to do for the nested repos that upstream moved or removed. Also {new path: old path}."""
+    """What to do for the nested repos that upstream moved or removed. Also {new path: old path}.
+
+    `links` are the gitlinks of base and target.
+    """
+    old, new = links
     # A move keeps the submodule's name in .gitmodules
     new_path_of = {name: path for path, (name, _) in new_modules.items() if path not in old}
     steps = []
     moved: dict[str, str] = {}
     for path in sorted(p for p in set(old) - set(new) if _is_nested(p)):
-        step = _plan_gone_one(git, path, new_path_of.get(old_modules.get(path, ('', ''))[0]))
+        step = _plan_gone_one(git, path, new_path_of.get(old_modules.get(path, ('', ''))[0]), target)
         if step.what == 'move':
             moved[step.to] = path
         steps.append(step)
     return steps, moved
 
 
-def _plan_gone_one(git: GitRunner, path: str, to: str | None) -> _Step:
-    """Move the nested repo at `path` to `to`, or remove it if there is no `to`."""
-    if to and Path(to).exists():
+def _plan_gone_one(git: GitRunner, path: str, to: str | None, target: str) -> _Step:
+    """Move the nested repo at `path` to `to`, or remove it if there is no `to`.
+
+    A remove keeps the files that `target` has at `path`: upstream made the submodule a folder.
+    """
+    # On macOS and Windows, a new case of the same name is the same folder
+    if to and Path(to).exists() and not Path(to).samefile(path):
         return _Step('skip', path, note=f"upstream moved it to {to}, but that path is taken. It stays")
     if to:
         return _Step('move', path, to=to)
     note = "your changes in it go too. They stay in the history" if _has_local_changes(git, path) else ''
-    return _Step('remove', path, note=note)
+    has_files = git.check_output(['cat-file', '-t', f'{target}:{path}'], may_fail=True) == 'tree'
+    return _Step('remove', path, to=target if has_files else '', note=note)
 
 
 def _plan_one(
@@ -817,6 +850,7 @@ def _apply_skip(_ctx: CommandContext, step: _Step) -> None:
 def _apply_move(ctx: CommandContext, step: _Step) -> None:
     Path(step.to).parent.mkdir(parents=True, exist_ok=True)
     ctx.git.run(['mv', '--', step.path, step.to])
+    content.move_upstream_bytes_rules(ctx.git, step.path, step.to)
     message = f"git nested submodules: move {step.path} to {step.to}"
     content.commit_gitnested_update(ctx.git, ctx.flags, Path(step.to), message)
     output.say(f"{step.path}: moved to {step.to}")
@@ -826,8 +860,12 @@ def _apply_remove(ctx: CommandContext, step: _Step) -> None:
     if step.note:
         output.warn(f"{step.path}: {step.note}")
     content.remove_nested(ctx.git, Path(step.path))
+    # git rm leaves the folder of a nested repo that keeps a submodule
+    _remove_if_empty(Path(step.path))
+    if step.to:
+        ctx.git.run(['checkout', step.to, '--', step.path])
     content.commit_gitnested_update(ctx.git, ctx.flags, Path(step.path), f"git nested submodules: remove {step.path}")
-    output.say(f"{step.path}: removed, upstream dropped it")
+    output.say(f"{step.path}: removed, upstream " + ("has plain files there now" if step.to else "dropped it"))
 
 
 def _apply_nest(ctx: CommandContext, step: _Step) -> None:
