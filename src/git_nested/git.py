@@ -18,14 +18,74 @@ from .errors import GitNestedError
 _VERSIONS: dict[str, str] = {}
 
 
+# Options that make `git ls-files` look at the working tree, not just the index.
+_LS_FILES_WORKTREE_OPTIONS = frozenset({
+    '-o',
+    '--others',
+    '-m',
+    '--modified',
+    '-d',
+    '--deleted',
+    '-k',
+    '--killed',
+    '--eol',
+    '-t',
+    '-v',
+    '-f',
+})
+
+
+def _is_read_only(args: list[str]) -> bool:
+    """Whether `git <args>` only reads state that git alone changes.
+
+    That is objects, refs, the index and the repository's config -- never the
+    working tree, which git-nested also writes to directly. While no other git
+    command runs in between, such a command gives the same answer every time.
+    """
+    command, options = args[0], args[1:]
+    if command in ('rev-parse', 'cat-file', 'ls-tree', 'merge-base', 'rev-list', 'show', 'write-tree'):
+        return True
+    if command == 'symbolic-ref':
+        # one operand reads the ref; a second one would set it
+        return len([option for option in options if not option.startswith('-')]) == 1
+    if command == 'ls-files':
+        return not _LS_FILES_WORKTREE_OPTIONS & set(options)
+    if command in ('diff', 'diff-index'):
+        # without --cached they compare against the working tree
+        return '--cached' in options
+    if command == 'config':
+        # a file other than stdin can be rewritten by git-nested itself
+        reads = {'--get', '--get-all', '--get-regexp', '--list', '-l'} & set(options)
+        files = [options[i + 1] for i, option in enumerate(options[:-1]) if option in ('-f', '--file')]
+        return bool(reads) and all(file == '-' for file in files) and not any(o.startswith('--file=') for o in options)
+    return False
+
+
 class GitRunner:
     """Simplified git command execution."""
+
+    def __init__(self) -> None:
+        """Start with nothing cached."""
+        # Answers of read-only git commands (see _is_read_only), dropped as
+        # soon as any other git command runs. Starting git is the bulk of
+        # what git-nested costs -- far more on Windows and macOS than on
+        # Linux -- and one command often asks the same question many times.
+        self._answers: dict[tuple[object, ...], subprocess.CompletedProcess] = {}
+
+    def forget(self) -> None:
+        """Drop all cached answers, for when something besides this runner changed the repository."""
+        self._answers.clear()
 
     def run(self, args: Sequence[str | Path], may_fail: bool = False, **kwargs: Any) -> subprocess.CompletedProcess:  # noqa: ANN401
         """Run git command."""
         # as_posix(): git takes forward slashes on every OS, and a Windows
         # Path would otherwise reach it with backslashes
         cmd = ['git'] + [arg.as_posix() if isinstance(arg, PurePath) else str(arg) for arg in args]
+        key = self._cache_key(cmd[1:], kwargs)
+        if key is None:
+            self._answers.clear()
+        elif key in self._answers:
+            return self._checked(cmd, self._answers[key], may_fail)
         output.trace(' '.join(cmd))
         # git writes paths and messages as UTF-8, whatever the locale (cp1252 on
         # Windows). surrogateescape keeps paths that are not UTF-8 intact.
@@ -40,9 +100,29 @@ class GitRunner:
             check=False,
             **kwargs,
         )
+        if key is not None:
+            self._answers[key] = result
+        return self._checked(cmd, result, may_fail)
+
+    @staticmethod
+    def _checked(cmd: list[str], result: subprocess.CompletedProcess, may_fail: bool) -> subprocess.CompletedProcess:
+        """Return `result`, or raise if the command failed and that is not allowed."""
         if result.returncode != 0 and not may_fail:
             raise GitNestedError(f"command failed: {' '.join(cmd)}\n{result.stderr or ''}")
         return result
+
+    @staticmethod
+    def _cache_key(args: list[str], kwargs: dict[str, Any]) -> tuple[object, ...] | None:
+        """What identifies the answer of `git <args>`, or None if it must not be cached.
+
+        Everything that can change the answer is part of it: the directory,
+        the stdin and the environment (a temporary GIT_INDEX_FILE, say).
+        """
+        if not args or set(kwargs) - {'cwd', 'input', 'env'} or not _is_read_only(args):
+            return None
+        cwd = Path(kwargs.get('cwd') or Path.cwd()).absolute()
+        env = kwargs.get('env')
+        return (cwd, tuple(args), kwargs.get('input'), tuple(sorted(env.items())) if env else None)
 
     def network(self, args: list[str], what: str, may_fail: bool = False) -> subprocess.CompletedProcess:
         """Run a git command that contacts a remote, saying `what` first.

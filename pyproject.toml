@@ -247,9 +247,9 @@ pip-audit --disable-pip --requirement "$req"
 complexity = "complexipy"
 # Fast inner loop: the unit tests only, and deliberately WITHOUT --cov --
 # `fail_under = 100` would otherwise fail every partial run.
-test-unit = {cmd = "pytest -v -n=auto -W error -m unit", env = {PYTHONIOENCODING = "utf-8"}}
-flakefinder = "pytest -n=auto -W error --flake-finder --flake-runs=200"
-test = {cmd = "pytest -v -n=auto -W error --cov-config=pyproject.toml --cov=git_nested --junitxml=junit.xml -o junit_family=legacy --cov-report=term --cov-report=html --cov-report=xml", env = {PYTHONIOENCODING = "utf-8"}}
+test-unit = {cmd = "pytest -v -n=auto --dist=worksteal -W error -m unit", env = {PYTHONIOENCODING = "utf-8"}}
+flakefinder = "pytest -n=auto --dist=worksteal -W error --flake-finder --flake-runs=200"
+test = {cmd = "pytest -v -n=auto --dist=worksteal -W error --cov-config=pyproject.toml --cov=git_nested --junitxml=junit.xml -o junit_family=legacy --cov-report=term --cov-report=html --cov-report=xml", env = {PYTHONIOENCODING = "utf-8"}}
 # The docs site, built twice: HTML for people, Markdown for AI tools. The
 # Markdown copy goes under html/markdown/, so one publish step carries both.
 # -W --keep-going: every warning fails the build, and all of them are shown.
@@ -266,7 +266,7 @@ cp -r doc/_build/markdown doc/_build/html/markdown
 # (GIT_NESTED_EXE makes conftest drive `git nested` on PATH instead of the
 # module). Same two steps CI runs; see scripts/create-python-exe.sh.
 exe = "scripts/create-python-exe.sh"
-test-exe = ["exe", {cmd = "pytest -v -n=auto -W error", env = {PYTHONIOENCODING = "utf-8", GIT_NESTED_EXE = "dist/git-nested"}}]
+test-exe = ["exe", {cmd = "pytest -v -n=auto --dist=worksteal -W error", env = {PYTHONIOENCODING = "utf-8", GIT_NESTED_EXE = "dist/git-nested"}}]
 
 clean = "rm -rf dist/ build/ *.egg-info src/*.egg-info"
 build = ["clean", {cmd = "uv build"}]

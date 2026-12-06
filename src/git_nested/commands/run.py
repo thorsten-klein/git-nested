@@ -32,5 +32,7 @@ def cmd_run(ctx: CommandContext) -> None:
 
     output.verbose(f"running git in {path.as_posix()}")
     returncode = subprocess.run(['git', '-C', path, *ctx.git_args], check=False).returncode
+    # the command may have changed anything, and with --all more repos follow
+    git.forget()
     if returncode:
         raise SystemExit(returncode)

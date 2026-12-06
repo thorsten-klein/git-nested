@@ -416,6 +416,12 @@ def _isolate_git(home: Path, git_exec_path: Path | None, path_dirs: list[Path]) 
     """Write a global git config into home and return env vars that use only it"""
     (home / '.gitconfig').write_text(
         '[user]\n\tname = Test User\n\temail = test@example.com\n[init]\n\tdefaultBranch = master\n'
+        # Every commit, fetch and merge would otherwise start one more git
+        # process, `git maintenance run --auto`, just to find that the tiny
+        # test repos need none. Starting a process is what the suite spends
+        # most of its time on, and on Windows and macOS it is many times
+        # slower than on Linux.
+        '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n'
     )
     env_vars = {
         'HOME': str(home),
