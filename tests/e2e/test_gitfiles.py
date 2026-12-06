@@ -123,6 +123,8 @@ def test_a_git_dir_elsewhere_is_left_to_git(repo, env):
     git_dir = Path(git('rev-parse', '--absolute-git-dir', cwd=tree).stdout.strip())
     moved = env.workspace / 'moved'
     git_dir.rename(moved)
+    # git makes the .git file hidden on Windows, which refuses to overwrite a hidden file
+    (tree / '.git').unlink()
     (tree / '.git').write_text(f'gitdir: {moved.as_posix()}\n')
     assert_left_to_git(['symbolic-ref', '--short', '-q', 'HEAD'], tree)
 
