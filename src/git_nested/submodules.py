@@ -6,7 +6,9 @@ import posixpath
 from pathlib import Path
 
 from . import output
+from .constants import GITNESTED_FILENAME
 from .git import GitRunner
+from .models import NestedConfig
 
 
 def gitlinks(git: GitRunner, subdir: Path) -> list[tuple[str, str]]:
@@ -78,3 +80,91 @@ def warn_if_any(git: GitRunner, subdir: Path, advice: str = "use --recurse-submo
     paths = [path.removeprefix(f'{subdir.as_posix()}/') for path, _ in gitlinks(git, subdir)]
     if paths:
         output.warn(f"{subdir.as_posix()}: these submodules stay empty: {', '.join(paths)}; {advice}")
+
+
+# ============================================================================
+# Root .gitmodules entries for the submodules inside nested repos
+# ============================================================================
+
+_GITMODULES = Path('.gitmodules')
+
+
+def map_inner(git: GitRunner) -> bool:
+    """Give each submodule inside a nested repo an entry in the root .gitmodules, and stage it.
+
+    git submodule needs one for each gitlink. The entries of submodules
+    that went away go too. Entries outside nested repos are not touched.
+    An empty .gitmodules goes. Returns whether .gitmodules changed.
+    """
+    links = [path for path, _ in gitlinks(git, Path())]
+    wanted = {path: entry for path in links if (entry := _inner_entry(git, path))}
+    have = _inner_entries_here(git, set(links))
+    changed = {path: fields for path, (_, fields) in have.items()} != wanted
+    if changed:
+        _write_inner(git, [name for name, _ in have.values()], wanted)
+    if _GITMODULES.is_file() and not _GITMODULES.read_text(encoding='utf-8').strip():
+        git.run(['rm', '-q', '--cached', '--ignore-unmatch', '--', _GITMODULES])
+        _GITMODULES.unlink()
+        return True
+    if changed:
+        git.run(['add', '--', _GITMODULES])
+    return changed
+
+
+def _write_inner(git: GitRunner, old: list[str], wanted: dict[str, dict[str, str]]) -> None:
+    """Replace the sections named `old` in .gitmodules by `wanted`, named by their path."""
+    for name in old:
+        git.run(['config', '-f', _GITMODULES, '--remove-section', f'submodule.{name}'])
+    for path, fields in sorted(wanted.items()):
+        for key, value in fields.items():
+            git.run(['config', '-f', _GITMODULES, f'submodule.{path}.{key}', value])
+
+
+def _owner(path: str) -> str | None:
+    """The nested repo that holds `path`, the deepest one. None if there is none."""
+    return next((parent.as_posix() for parent in Path(path).parents if _is_nested(parent)), None)
+
+
+def _is_nested(path: Path) -> bool:
+    return path != Path() and (path / GITNESTED_FILENAME).is_file()
+
+
+def _inner_entry(git: GitRunner, path: str) -> dict[str, str] | None:
+    """What the root .gitmodules says for the submodule at `path`: as its nested repo's .gitmodules says it.
+
+    A relative url is resolved against the nested repo's remote. None if
+    `path` is not in a nested repo, or the nested repo's .gitmodules has no url for it.
+    """
+    owner = _owner(path)
+    if owner is None:
+        return None
+    gitmodules = Path(owner, '.gitmodules')
+    relative = path.removeprefix(f'{owner}/')
+    found = entry(git, gitmodules, relative)
+    if found is None:
+        return None
+    fields = {'path': path, 'url': resolve(found[1], NestedConfig.from_file(Path(owner, GITNESTED_FILENAME)).remote)}
+    update = git.check_output(['config', '-f', gitmodules, '--get', f'submodule.{found[0]}.update'], may_fail=True)
+    return {**fields, 'update': update} if update else fields
+
+
+def _inner_entries_here(git: GitRunner, links: set[str]) -> dict[str, tuple[str, dict[str, str]]]:
+    """The entries of the root .gitmodules for paths inside nested repos, as {path: (name, fields)}.
+
+    Also the ones without a gitlink in `links`: the nested repo that had it went away.
+    """
+    if not _GITMODULES.is_file():
+        return {}
+    fields: dict[str, dict[str, str]] = {}
+    lines = git.check_output(
+        ['config', '-f', _GITMODULES, '--get-regexp', r'^submodule\..*\.(path|url|update)$'], may_fail=True
+    )
+    for line in lines.splitlines():
+        key, _, value = line.partition(' ')
+        name, _, field = key.removeprefix('submodule.').rpartition('.')
+        fields.setdefault(name, {})[field] = value
+    return {
+        f['path']: (name, f)
+        for name, f in fields.items()
+        if 'path' in f and (f['path'] not in links or _owner(f['path']))
+    }

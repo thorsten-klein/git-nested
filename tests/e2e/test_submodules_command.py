@@ -1627,3 +1627,140 @@ def test_update_keeps_the_gitattributes_rules_of_the_others(foo_bar_cloned):
     assert not (env.fork / 'mid' / '.gitnested').exists()
     assert (env.fork / '.gitattributes').read_text() == before
     assert env.run(['git', 'status', '--porcelain'], cwd=env.fork).output == ''
+
+
+# ============================================================================
+# git submodule works on the submodules that stay inside nested repos
+# ============================================================================
+
+
+def _mid_skips_inner(env):
+    """Make upstream mid, whose submodule inner has `update = none` and a relative url. Return mid's url."""
+    url = _make_mid(env)
+    mid = env.workspace / 'mid'
+    env.run(['git', 'config', '-f', '.gitmodules', 'submodule.inner.update', 'none'], cwd=mid)
+    env.run(['git', 'config', '-f', '.gitmodules', 'submodule.inner.url', '../foo'], cwd=mid)
+    env.run(['git', 'commit', '-qam', 'skip inner'], cwd=mid)
+    env.run(['git', 'push', '-q', 'origin', 'master'], cwd=mid)
+    return url
+
+
+def _submodule_status(env, repo):
+    return env.run(['git', 'submodule', 'status'], cwd=repo).output
+
+
+def test_git_submodule_works_on_a_skipped_submodule_inside_a_nested_repo(foo_bar_cloned):
+    """As in a normal clone: git knows mid/inner, and skips it."""
+    env = foo_bar_cloned
+    _upstream_adds_submodule(env, _mid_skips_inner(env), 'mid')
+    repo = env.workspace / 'repo'
+    clone_repo((env.upstream / 'bar').as_posix(), repo)
+
+    cmd_git_nested('submodules init --recursive', cwd=repo)
+
+    pin = git_rev_parse(['HEAD'], cwd=env.workspace / 'foo')
+    assert _gitlinks(env, repo) == ['mid/inner']
+    assert f'-{pin} mid/inner' in _submodule_status(env, repo)
+    env.run(['git', *ALLOW_FILE, 'submodule', 'update', '--init'], cwd=repo)
+    assert not (repo / 'mid' / 'inner' / 'Foo').exists()
+    gitmodules = repo / '.gitmodules'
+    get = ['git', 'config', '-f', gitmodules]
+    assert env.run([*get, 'submodule.mid/inner.path'], cwd=repo).output.strip() == 'mid/inner'
+    assert env.run([*get, 'submodule.mid/inner.url'], cwd=repo).output.strip() == (env.upstream / 'foo').as_posix()
+    assert env.run([*get, 'submodule.mid/inner.update'], cwd=repo).output.strip() == 'none'
+    assert env.run(['git', 'status', '--porcelain'], cwd=repo).output == ''
+
+
+def test_git_submodule_works_on_the_submodules_that_init_keeps(foo_bar_cloned):
+    """Without --recursive, mid/inner stays a submodule. git submodule update checks it out."""
+    env = foo_bar_cloned
+    _upstream_adds_submodule(env, _make_mid(env), 'mid')
+    repo = env.workspace / 'repo'
+    clone_repo((env.upstream / 'bar').as_posix(), repo)
+
+    cmd_git_nested('submodules init', cwd=repo)
+
+    assert ' mid/inner' in _submodule_status(env, repo)
+    env.run(['git', *ALLOW_FILE, 'submodule', 'update', '--init'], cwd=repo)
+    assert (repo / 'mid' / 'inner' / 'Foo').is_file()
+    assert env.run(['git', 'status', '--porcelain'], cwd=repo).output == ''
+
+
+def test_update_maps_a_skipped_submodule_of_a_new_submodule(fork):
+    env = fork
+    _upstream_adds_submodule(env, _mid_skips_inner(env), 'mid')
+
+    _fetch_and_update(env)
+
+    assert (env.fork / 'mid' / '.gitnested').is_file()
+    assert _gitlinks(env, env.fork) == ['mid/inner']
+    assert ' mid/inner' in _submodule_status(env, env.fork)
+    assert _module(env, 'submodule.mid/inner.update') == 'none'
+
+
+def test_update_drops_the_mapping_with_the_nested_repo(fork):
+    env = fork
+    _upstream_adds_submodule(env, _mid_skips_inner(env), 'mid')
+    _fetch_and_update(env)
+    env.run(['git', 'rm', '-q', 'mid'], cwd=env.workspace / 'bar')
+    _push_bar(env, 'drop mid')
+
+    _fetch_and_update(env)
+
+    assert not (env.fork / 'mid' / '.gitnested').exists()
+    _assert_flat(env, env.fork)
+
+
+def test_a_later_update_keeps_the_mapping(fork):
+    env = fork
+    _upstream_adds_submodule(env, _mid_skips_inner(env), 'mid')
+    _fetch_and_update(env)
+    _upstream_bumps_sub(env)
+
+    _fetch_and_update(env)
+
+    assert _module(env, 'submodule.mid/inner.update') == 'none'
+    assert ' mid/inner' in _submodule_status(env, env.fork)
+    log = env.run(['git', 'log', '--format=%s'], cwd=env.fork).output
+    assert log.count('map the submodules inside nested repos') == 1
+
+
+def test_update_follows_a_new_url_of_a_mapped_submodule(fork):
+    env = fork
+    _upstream_adds_submodule(env, _mid_skips_inner(env), 'mid')
+    _fetch_and_update(env)
+    moved = env.upstream / 'foo-moved'
+    env.run(['git', 'clone', '-q', '--bare', env.upstream / 'foo', moved])
+    mid = env.workspace / 'mid'
+    env.run(['git', 'config', '-f', '.gitmodules', 'submodule.inner.url', moved.as_posix()], cwd=mid)
+    env.run(['git', 'commit', '-qam', 'inner moved'], cwd=mid)
+    env.run(['git', 'push', '-q', 'origin', 'master'], cwd=mid)
+    env.run(['git', 'pull', '-q', 'origin', 'master'], cwd=env.workspace / 'bar' / 'mid')
+    _push_bar(env, 'bump mid')
+
+    _fetch_and_update(env)
+
+    assert _module(env, 'submodule.mid/inner.url') == moved.as_posix()
+    assert _module(env, 'submodule.mid/inner.update') == 'none'
+    # The pull of mid leaves .gitmodules alone. The mapping changes it, once.
+    changes = env.run(['git', 'log', '--format=%s', '--', '.gitmodules'], cwd=env.fork).output.splitlines()
+    assert changes[:2] == ['git nested submodules: map the submodules inside nested repos in .gitmodules'] * 2
+    assert 'git nested pull mid' not in changes
+
+
+def test_a_gitlink_without_url_inside_a_nested_repo_gets_no_entry(foo_bar_cloned):
+    """As in a normal clone, git can't know it without a url."""
+    env = foo_bar_cloned
+    url = _make_mid(env)
+    mid = env.workspace / 'mid'
+    env.run(['git', 'rm', '-q', '--cached', '.gitmodules'], cwd=mid)
+    env.run(['git', 'commit', '-qm', 'no .gitmodules'], cwd=mid)
+    env.run(['git', 'push', '-q', 'origin', 'master'], cwd=mid)
+    _upstream_adds_submodule(env, url, 'mid')
+    repo = env.workspace / 'repo'
+    clone_repo((env.upstream / 'bar').as_posix(), repo)
+
+    cmd_git_nested('submodules init', cwd=repo)
+
+    assert _gitlinks(env, repo) == ['mid/inner']
+    assert not (repo / '.gitmodules').exists()
