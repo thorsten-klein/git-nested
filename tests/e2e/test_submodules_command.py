@@ -1464,9 +1464,8 @@ def test_dry_run_shows_the_deeper_submodules(foo_bar_cloned):
     assert_gitnested_field(env.fork / 'mid' / 'inner' / '.gitnested', commit=pinned)
 
 
-def test_the_gitattributes_block_does_not_conflict(foo_bar_cloned):
-    """git-nested owns its block at the end of .gitattributes. Upstream's new rules come in above it."""
-    env = foo_bar_cloned
+def _fork_with_a_bat_file(env, *paths):
+    """Upstream bar has '*.bat text eol=crlf', and submodules of foo with a CRLF make.bat. Fork bar and nest them."""
     foo = env.workspace / 'foo'
     (foo / 'make.bat').write_bytes(b"echo hi\r\n")
     env.run(['git', '-c', 'core.autocrlf=false', 'add', 'make.bat'], cwd=foo)
@@ -1475,11 +1474,20 @@ def test_the_gitattributes_block_does_not_conflict(foo_bar_cloned):
     bar = env.workspace / 'bar'
     (bar / '.gitattributes').write_text("*.bat text eol=crlf\n")
     env.run(['git', 'add', '.gitattributes'], cwd=bar)
-    _upstream_adds_submodule(env, env.upstream / 'foo', 'sub')
+    for path in paths:
+        _upstream_adds_submodule(env, env.upstream / 'foo', path)
     env.fork = env.workspace / 'fork'
     clone_repo((env.upstream / 'bar').as_posix(), env.fork)
     cmd_git_nested('submodules init', cwd=env.fork)
-    assert '/sub/make.bat -text' in (env.fork / '.gitattributes').read_text()
+    for path in paths:
+        assert f'/{path}/make.bat -text' in (env.fork / '.gitattributes').read_text()
+
+
+def test_the_gitattributes_block_does_not_conflict(foo_bar_cloned):
+    """git-nested owns its block at the end of .gitattributes. Upstream's new rules come in above it."""
+    env = foo_bar_cloned
+    bar = env.workspace / 'bar'
+    _fork_with_a_bat_file(env, 'sub')
     with (bar / '.gitattributes').open('a') as f:
         f.write("*.bin binary\n")
     _push_bar(env, 'bin files')
@@ -1551,3 +1559,71 @@ def test_a_failed_pull_of_a_nested_repo_shows_its_own_error(fork):
     assert result.returncode == 1
     assert 'gone' in result.output
     assert 'the update stopped on conflicts' not in result.output
+
+
+def test_update_removes_the_gitattributes_rules_of_a_removed_submodule(foo_bar_cloned):
+    env = foo_bar_cloned
+    _fork_with_a_bat_file(env, 'sub', 'lib')
+    env.run(['git', 'rm', '-q', 'sub'], cwd=env.workspace / 'bar')
+    _push_bar(env, 'drop sub')
+
+    _fetch_and_update(env)
+
+    rules = (env.fork / '.gitattributes').read_text()
+    assert '/sub/' not in rules
+    assert rules.rstrip().endswith('/lib/make.bat -text -eol')
+    _assert_flat(env, env.fork)
+
+
+def test_update_removes_the_gitattributes_block_with_its_last_rule(foo_bar_cloned):
+    env = foo_bar_cloned
+    _fork_with_a_bat_file(env, 'sub')
+    env.run(['git', 'rm', '-q', 'sub'], cwd=env.workspace / 'bar')
+    _push_bar(env, 'drop sub')
+
+    _fetch_and_update(env)
+
+    assert (env.fork / '.gitattributes').read_text() == "*.bat text eol=crlf\n"
+    _assert_flat(env, env.fork)
+
+
+def test_update_removes_gitattributes_when_only_the_rules_of_a_removed_submodule_were_in_it(foo_bar_cloned):
+    """The rule comes from ext/.gitattributes. So the top .gitattributes has git-nested's block only. It goes too."""
+    env = foo_bar_cloned
+    foo = env.workspace / 'foo'
+    (foo / 'make.bat').write_bytes(b"echo hi\r\n")
+    env.run(['git', '-c', 'core.autocrlf=false', 'add', 'make.bat'], cwd=foo)
+    env.run(['git', 'commit', '-qm', 'make.bat'], cwd=foo)
+    env.run(['git', 'push', '-q'], cwd=foo)
+    bar = env.workspace / 'bar'
+    (bar / 'ext').mkdir()
+    (bar / 'ext' / '.gitattributes').write_text("*.bat text eol=crlf\n")
+    env.run(['git', 'add', 'ext/.gitattributes'], cwd=bar)
+    _upstream_adds_submodule(env, env.upstream / 'foo', 'ext/sub')
+    env.fork = env.workspace / 'fork'
+    clone_repo((env.upstream / 'bar').as_posix(), env.fork)
+    cmd_git_nested('submodules init', cwd=env.fork)
+    assert (env.fork / '.gitattributes').read_text().endswith('/ext/sub/make.bat -text -eol\n')
+    env.run(['git', 'rm', '-q', 'ext/sub'], cwd=bar)
+    _push_bar(env, 'drop ext/sub')
+
+    _fetch_and_update(env)
+
+    assert not (env.fork / '.gitattributes').exists()
+    _assert_flat(env, env.fork)
+
+
+def test_update_keeps_the_gitattributes_rules_of_the_others(foo_bar_cloned):
+    """mid has no file that needs a rule. Its removal leaves .gitattributes as it is."""
+    env = foo_bar_cloned
+    _upstream_adds_submodule(env, _make_mid(env), 'mid')
+    _fork_with_a_bat_file(env, 'sub')
+    before = (env.fork / '.gitattributes').read_text()
+    env.run(['git', 'rm', '-q', 'mid'], cwd=env.workspace / 'bar')
+    _push_bar(env, 'drop mid')
+
+    _fetch_and_update(env)
+
+    assert not (env.fork / 'mid' / '.gitnested').exists()
+    assert (env.fork / '.gitattributes').read_text() == before
+    assert env.run(['git', 'status', '--porcelain'], cwd=env.fork).output == ''
