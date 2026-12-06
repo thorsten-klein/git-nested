@@ -486,6 +486,49 @@ def test_update_moves_a_submodule_that_upstream_bumped(fork):
     _assert_flat(env, env.fork)
 
 
+def _upstream_moves_sub_to_another_line(env):
+    """Upstream bar pins a foo commit that does not descend from the old pin. Return it."""
+    foo = env.workspace / 'foo'
+    env.run(['git', 'checkout', '-q', '--orphan', 'other'], cwd=foo)
+    env.run(['git', 'rm', '-rqf', '.'], cwd=foo)
+    env.add_new_files('Other', cwd=foo)
+    env.run(['git', 'push', '-q', 'origin', 'other'], cwd=foo)
+    sub = env.workspace / 'bar' / 'sub'
+    env.run(['git', 'fetch', '-q', 'origin', 'other'], cwd=sub)
+    env.run(['git', 'checkout', '-q', 'FETCH_HEAD'], cwd=sub)
+    env.run(['git', 'add', 'sub'], cwd=env.workspace / 'bar')
+    _push_bar(env, 'move sub to another line')
+    return git_rev_parse(['HEAD'], cwd=foo)
+
+
+def test_update_follows_a_pin_on_another_line(fork):
+    """Upstream pins a commit that is not newer than the old one. update takes it, as git submodule update does."""
+    env = fork
+    pinned = _upstream_moves_sub_to_another_line(env)
+
+    preview = _fetch_and_update(env, '--dry-run').output
+    _fetch_and_update(env)
+
+    assert f'sub: would pull to {pinned[:12]}' in preview
+    assert (env.fork / 'sub' / 'Other').is_file()
+    assert not (env.fork / 'sub' / 'Foo').exists()
+    assert_gitnested_field(env.fork / 'sub' / '.gitnested', commit=pinned, method='merge')
+    _assert_flat(env, env.fork)
+
+
+def test_update_keeps_local_changes_on_a_pin_on_another_line(fork):
+    env = fork
+    env.add_new_files('sub/Local', cwd=env.fork)
+    pinned = _upstream_moves_sub_to_another_line(env)
+
+    _fetch_and_update(env)
+
+    assert (env.fork / 'sub' / 'Local').is_file()
+    assert (env.fork / 'sub' / 'Other').is_file()
+    assert_gitnested_field(env.fork / 'sub' / '.gitnested', commit=pinned)
+    _assert_flat(env, env.fork)
+
+
 def test_update_keeps_local_changes_in_a_submodule(fork):
     env = fork
     env.modify_files('sub/Foo', text='local', cwd=env.fork)
