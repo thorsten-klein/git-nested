@@ -219,7 +219,9 @@ extraPaths = ["src", "tests"]
 skips = ["B404", "B603", "B607"]
 
 [tool.poe.tasks]
-all = ["lock-check", "pre-commit", "lint", "format", "mypy", "pyright", "bandit", "pip-audit", "complexity", "test", "docs"]
+all = ["checks", "test"]
+# Everything but the tests. CI runs it once per OS and Python, not per shard.
+checks = ["lock-check", "pre-commit", "lint", "format", "mypy", "pyright", "bandit", "pip-audit", "complexity", "docs"]
 # Every workflow installs with `uv sync --frozen`, so a pyproject dependency
 # edit without a matching `uv lock` fails in CI as an opaque sync error. This
 # turns that into a local, named failure instead. It is a poe task rather than
@@ -250,6 +252,9 @@ complexity = "complexipy"
 test-unit = {cmd = "pytest -v -n=auto --dist=worksteal -W error -m unit", env = {PYTHONIOENCODING = "utf-8"}}
 flakefinder = "pytest -n=auto --dist=worksteal -W error --flake-finder --flake-runs=200"
 test = {cmd = "pytest -v -n=auto --dist=worksteal -W error --cov-config=pyproject.toml --cov=git_nested --junitxml=junit.xml -o junit_family=legacy --cov-report=term --cov-report=html --cov-report=xml", env = {PYTHONIOENCODING = "utf-8"}}
+# One part of the tests: TEST_SHARD=3/8 runs the 3rd of 8. One shard can not
+# reach 100% coverage, so CI combines the data of all shards and checks that.
+test-shard = {cmd = "pytest -v -n=auto --dist=worksteal -W error --cov-config=pyproject.toml --cov=git_nested --cov-report= --cov-fail-under=0 --junitxml=junit.xml -o junit_family=legacy", env = {PYTHONIOENCODING = "utf-8"}}
 # The docs site, built twice: HTML for people, Markdown for AI tools. The
 # Markdown copy goes under html/markdown/, so one publish step carries both.
 # -W --keep-going: every warning fails the build, and all of them are shown.

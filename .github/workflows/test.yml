@@ -28,22 +28,18 @@ jobs:
   # Builds the standalone executable with the very script the release uses
   # (scripts/create-python-exe.sh), so a change that breaks the freeze -- a new
   # import, a moved data file -- fails here rather than on release day. All
-  # three targets, because a break is usually a break on one of them only. The
-  # script smoke-tests each binary it produces; release-binary.yml additionally
-  # runs the Linux one across distros before attaching it to a release.
+  # targets, because a break is usually a break on one of them only. The macOS
+  # one is in test-macos.yml. The script smoke-tests each binary it produces;
+  # release-binary.yml additionally runs the Linux one across distros before
+  # attaching it to a release.
   binary:
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Intel macOS is deliberately absent: those runners are gone, and
-          # the arm64 binary is what a current Mac needs.
           - target: linux
             runs-on: ubuntu-26.04
             container: almalinux:8
-          - target: macos
-            runs-on: macos-latest
-            container: ''
           - target: windows
             runs-on: windows-latest
             container: ''
@@ -53,7 +49,7 @@ jobs:
       runs-on: ${{ matrix.runs-on }}
       container: ${{ matrix.container }}
 
-  # ... and then runs the full pytest suite through the Linux executable, so a
+  # Runs the full pytest suite through the Linux executable, so a
   # binary that builds but does not work still fails the PR. Linux only: the
   # suite is the same suite either way, and what it is checking here is that
   # freezing did not drop anything -- a per-platform answer the smoke test in
@@ -64,7 +60,8 @@ jobs:
     with:
       artifact: git-nested-binary-ci-linux
 
-  test:
+  # The tests, in 8 parts per OS and Python. The 'test' job joins them.
+  shard:
     runs-on: ${{ matrix.os }}
     # The steps are written for bash; on windows-latest the default would be
     # PowerShell. Git for Windows ships bash on every runner.
@@ -72,21 +69,20 @@ jobs:
       run:
         shell: bash
     strategy:
-      # One OS failing must not cancel the others: a Windows-only break should
-      # still show whether Linux and macOS pass.
+      # One job failing must not cancel the others: a Windows-only break should
+      # still show whether Linux passes.
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, macos-latest, windows-latest]
+        os: [ubuntu-26.04, windows-latest]
         # A PR runs only the oldest and newest Python. main runs all of them.
         python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.10", "3.14"]' || '["3.10", "3.11", "3.12", "3.13", "3.14"]') }}
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
-          # SonarCloud's blame-based analysis (new-code detection, issue
-          # authorship) needs real history, not the default shallow, tagless
-          # checkout.
+          # setuptools-scm reads the version from the tags.
           fetch-depth: 0
       # The tests start many git processes and write many small files.
       # On Windows, Defender scans each one, which makes the tests slow.
@@ -123,13 +119,15 @@ jobs:
           git config --global init.defaultBranch "master";
           git config --global --add safe.directory "$PWD";
           git config --global --add safe.directory "$PWD.git";
-      - name: Run poe all
-        run: uv run poe all
-      - name: Upload coverage reports to Codecov
-        if: matrix.os == 'ubuntu-26.04' && matrix.python-version == '3.14'
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
+      # Once per OS and Python is enough.
+      - name: Run poe checks
+        if: matrix.shard == 1
+        run: uv run poe checks
+      - name: Run the tests of this shard
+        if: ${{ !cancelled() }}
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/8
+        run: uv run poe test-shard
       - name: Upload test results to Codecov
         if: ${{ !cancelled() }}
         uses: codecov/codecov-action@v7
@@ -137,6 +135,66 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           report_type: test_results
           files: junit.xml
+      # Only after success. 'test' fails if one of the 8 is missing.
+      - name: Upload coverage data
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.os }}-${{ matrix.python-version }}-${{ matrix.shard }}
+          path: |
+            .coverage
+            junit.xml
+          include-hidden-files: true
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # Joins the shards of one OS and Python: all must pass, and together they must
+  # reach 100% coverage. The rules for main require these job names.
+  test:
+    needs: shard
+    # Always run: a skipped job would count as passed.
+    if: ${{ always() }}
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-latest]
+        # the same list as in 'shard'
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.10", "3.14"]' || '["3.10", "3.11", "3.12", "3.13", "3.14"]') }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          # SonarCloud needs the full history to find new code and its authors.
+          fetch-depth: 0
+      - name: Download coverage data
+        uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-${{ matrix.os }}-${{ matrix.python-version }}-*
+          path: shards
+      - name: Check that all shards passed
+        run: |
+          count="$(find shards -name .coverage | wc -l)"
+          echo "$count of 8 shards passed"
+          test "$count" -eq 8
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+      - name: Setup project
+        run: uv sync --frozen
+      - name: Check coverage
+        run: |
+          uv run coverage combine shards/*/.coverage
+          uv run coverage xml --fail-under=0
+          uv run coverage report
+      - name: Upload coverage reports to Codecov
+        if: matrix.os == 'ubuntu-26.04' && matrix.python-version == '3.14'
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.xml
       # Dependabot PRs get no secrets, so they skip the scan.
       - name: Check for Sonar token
         id: sonar
@@ -147,5 +205,8 @@ jobs:
       - name: SonarCloud Scan
         if: steps.sonar.outputs.enabled == 'true'
         uses: SonarSource/sonarqube-scan-action@v9
+        with:
+          args: >
+            -Dsonar.python.xunit.reportPath=shards/*/junit.xml
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
