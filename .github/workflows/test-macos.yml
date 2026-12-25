@@ -1,0 +1,85 @@
+name: Run macOS Tests
+
+# Its own workflow, because GitHub has few macOS runners. A missing runner does
+# not fail 'Run Tests', and the label below does not restart it.
+on:
+  push:
+    branches: [main]
+  # Only with the label 'build-macos'. Setting the label starts a run.
+  pull_request:
+    branches: ['**']
+    types: [opened, reopened, synchronize, labeled]
+  # daily on main, like test.yml
+  schedule:
+    - cron: '0 18 * * *'
+      timezone: Europe/Berlin
+  # by hand for any branch: `gh workflow run test-macos.yml --ref <branch>`
+  workflow_dispatch:
+
+# On a PR a newer push cancels the run in progress. Another label must not
+# cancel it, so that event gets its own group.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.head_ref || github.ref }}-${{
+    github.event.action == 'labeled' && github.event.label.name != 'build-macos' && github.run_id || 'tests' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Decides once if the macOS jobs run.
+  wanted:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'build-macos') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'build-macos'))
+    runs-on: ubuntu-26.04
+    steps:
+      - run: echo "macOS jobs run"
+
+  # Intel macOS is deliberately absent: those runners are gone, and the arm64
+  # binary is what a current Mac needs.
+  binary:
+    needs: wanted
+    uses: ./.github/workflows/build-binary.yml
+    with:
+      artifact: git-nested-binary-ci-macos
+      runs-on: macos-latest
+      container: ''
+
+  # Not sharded, and only the oldest and newest Python. With more jobs, some
+  # never get a runner, and the run fails.
+  test:
+    needs: wanted
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.14']
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          # setuptools-scm reads the version from the tags.
+          fetch-depth: 0
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+      - name: Setup project
+        run: uv sync --frozen
+      - name: git config
+        run: |
+          git config --global user.email "you@example.com";
+          git config --global user.name "Your Name";
+          git config --global init.defaultBranch "master";
+          git config --global --add safe.directory "$PWD";
+          git config --global --add safe.directory "$PWD.git";
+      - name: Run poe all
+        run: uv run poe all
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
+          files: junit.xml

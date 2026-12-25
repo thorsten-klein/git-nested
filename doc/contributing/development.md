@@ -51,11 +51,11 @@ uv run poe flakefinder   # runs the suite 200 times; add -k to narrow it
 ```
 
 CI splits the tests into 8 shards on Linux and Windows. macOS runs them in one
-go, and only on `main`. To test your branch on macOS, start the workflow by
-hand:
+go, and only on `main`. To run macOS on a pull request too, set the label
+`build-macos`. Without a pull request, start it by hand:
 
 ```bash
-gh workflow run test.yml --ref <branch>
+gh workflow run test-macos.yml --ref <branch>
 ```
 
 To run one shard yourself:
@@ -80,7 +80,8 @@ GIT_NESTED_EXE=dist/git-nested uv run pytest   # test a binary you have
 
 CI does both. `test.yml` builds and tests the binary on every pull request.
 `release-binary.yml` tests it on six Linux images before a release.
-CI builds the macOS binary only on `main`.
+`test-macos.yml` builds the macOS binary on `main`, and on pull requests with
+the label `build-macos`.
 
 ## Checks
 

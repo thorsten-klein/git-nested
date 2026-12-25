@@ -28,9 +28,10 @@ jobs:
   # Builds the standalone executable with the very script the release uses
   # (scripts/create-python-exe.sh), so a change that breaks the freeze -- a new
   # import, a moved data file -- fails here rather than on release day. All
-  # targets, because a break is usually a break on one of them only. The
-  # script smoke-tests each binary it produces; release-binary.yml additionally
-  # runs the Linux one across distros before attaching it to a release.
+  # targets, because a break is usually a break on one of them only. The macOS
+  # one is in test-macos.yml. The script smoke-tests each binary it produces;
+  # release-binary.yml additionally runs the Linux one across distros before
+  # attaching it to a release.
   binary:
     strategy:
       fail-fast: false
@@ -47,18 +48,6 @@ jobs:
       artifact: git-nested-binary-ci-${{ matrix.target }}
       runs-on: ${{ matrix.runs-on }}
       container: ${{ matrix.container }}
-
-  # The macOS binary, not on PRs: see 'test-macos'. Its own job, so that
-  # 'binary-test' does not wait for a macOS runner.
-  # Intel macOS is deliberately absent: those runners are gone, and the arm64
-  # binary is what a current Mac needs.
-  binary-macos:
-    if: github.event_name != 'pull_request'
-    uses: ./.github/workflows/build-binary.yml
-    with:
-      artifact: git-nested-binary-ci-macos
-      runs-on: macos-latest
-      container: ''
 
   # Runs the full pytest suite through the Linux executable, so a
   # binary that builds but does not work still fails the PR. Linux only: the
@@ -158,47 +147,6 @@ jobs:
           overwrite: true
           if-no-files-found: error
           retention-days: 1
-
-  # Not on PRs, not sharded, and only the oldest and newest Python. GitHub has
-  # few macOS runners. With more jobs, some never get one, and the run fails.
-  # To test a branch on macOS, start this workflow by hand.
-  test-macos:
-    if: github.event_name != 'pull_request'
-    name: test (macos-latest, ${{ matrix.python-version }})
-    runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ['3.10', '3.14']
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          # setuptools-scm reads the version from the tags.
-          fetch-depth: 0
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
-        with:
-          python-version: ${{ matrix.python-version }}
-          enable-cache: true
-      - name: Setup project
-        run: uv sync --frozen
-      - name: git config
-        run: |
-          git config --global user.email "you@example.com";
-          git config --global user.name "Your Name";
-          git config --global init.defaultBranch "master";
-          git config --global --add safe.directory "$PWD";
-          git config --global --add safe.directory "$PWD.git";
-      - name: Run poe all
-        run: uv run poe all
-      - name: Upload test results to Codecov
-        if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          report_type: test_results
-          files: junit.xml
 
   # Joins the shards of one OS and Python: all must pass, and together they must
   # reach 100% coverage. The rules for main require these job names.
