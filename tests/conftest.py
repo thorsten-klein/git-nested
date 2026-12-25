@@ -831,8 +831,19 @@ def tree(path: Path, prefix="") -> str:
 # ============================================================================
 
 
+def _shard(items: list, spec: str) -> list:
+    """The tests of one shard: '3/8' is every 8th test, from the 3rd on.
+
+    Taking turns spreads the slow files over all shards.
+    """
+    index, total = (int(n) for n in spec.split('/'))
+    if not 1 <= index <= total:
+        raise pytest.UsageError(f"TEST_SHARD={spec}: the shard must be between 1 and {total}")
+    return items[index - 1 :: total]
+
+
 def pytest_collection_modifyitems(items):
-    """Mark every test by the directory it lives in.
+    """Mark every test by the directory it lives in, then keep only this shard.
 
     tests/unit is fast and uses FakeGit; tests/e2e shells out to real git. The
     split is already expressed by the layout, so deriving the marker from the
@@ -845,3 +856,5 @@ def pytest_collection_modifyitems(items):
             item.add_marker('unit')
         elif 'e2e' in parts:
             item.add_marker('e2e')
+    if spec := os.getenv('TEST_SHARD'):
+        items[:] = _shard(items, spec)

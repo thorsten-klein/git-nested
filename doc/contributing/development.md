@@ -50,6 +50,22 @@ possible. To find one:
 uv run poe flakefinder   # runs the suite 200 times; add -k to narrow it
 ```
 
+CI splits the tests into 8 shards on Linux and Windows. macOS runs them in one
+go, and only on `main`. To test your branch on macOS, start the workflow by
+hand:
+
+```bash
+gh workflow run test.yml --ref <branch>
+```
+
+To run one shard yourself:
+
+```bash
+TEST_SHARD=3/8 uv run poe test-shard   # the 3rd of 8, no coverage check
+```
+
+The `test` job joins the shards and checks for 100%.
+
 ### The standalone executable
 
 Releases ship a single-file executable built with PyInstaller
@@ -64,12 +80,14 @@ GIT_NESTED_EXE=dist/git-nested uv run pytest   # test a binary you have
 
 CI does both. `test.yml` builds and tests the binary on every pull request.
 `release-binary.yml` tests it on six Linux images before a release.
+CI builds the macOS binary only on `main`.
 
 ## Checks
 
 `uv run poe all` runs every check CI runs. Each has its own task:
 
 ```bash
+uv run poe checks       # all of these, without the tests
 uv run poe lock-check   # uv.lock matches pyproject.toml
 uv run poe pre-commit   # whitespace, YAML, TOML, JSON, shebangs
 uv run poe lint         # ruff lint
