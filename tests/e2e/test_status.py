@@ -143,3 +143,33 @@ def test_status_short_shows_local_work(foo_bar_cloned_and_nested):
     result = cmd_git_nested('status --short --fetch', cwd=foo)
 
     assert result.stdout.strip() == "bar 1 1 changed"
+
+
+def test_status_ignores_files_only_ending_in_gitnested(foo_bar_cloned):
+    """An ordinary file name is not a nested repository's metadata."""
+    env = foo_bar_cloned
+    foo = env.workspace / 'foo'
+    env.add_new_files('docs/example.gitnested', cwd=foo)
+
+    assert cmd_git_nested('status --all', cwd=foo).stdout.strip() == 'No nested repositories.'
+
+
+def test_suffix_file_does_not_hide_nested_repo_from_all(foo_bar_cloned):
+    """A lookalike marker in the parent must not hide the actual nested repo."""
+    env = foo_bar_cloned
+    foo = env.workspace / 'foo'
+    env.add_new_files('libs/example.gitnested', cwd=foo)
+    cmd_git_nested(['clone', (env.upstream / 'bar').as_posix(), 'libs/bar'], cwd=foo)
+
+    assert cmd_git_nested('-q status --all', cwd=foo).stdout.strip() == 'libs/bar'
+    assert cmd_git_nested('-q status --ALL', cwd=foo).stdout.strip() == 'libs/bar'
+    assert 'libs/bar: fetched from' in cmd_git_nested('fetch --all', cwd=foo).output
+
+
+def test_suffix_file_does_not_hide_nested_local_changes(foo_bar_cloned_and_nested):
+    """A lookalike marker must not make changes in an ordinary folder disappear."""
+    env = foo_bar_cloned_and_nested
+    foo = env.workspace / 'foo'
+    env.add_new_files('bar/docs/example.gitnested', 'bar/docs/guide.md', cwd=foo)
+
+    assert cmd_git_nested('status --short', cwd=foo).stdout.strip() == 'bar 1 0 changed'
